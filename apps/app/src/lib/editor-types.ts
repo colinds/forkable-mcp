@@ -8,5 +8,6 @@ export type MealPreview = Pick<
 export interface MealDraftValues {
   source: string;
   choices: Record<string, number[]>;
+  choicesEdited?: boolean;
   instructions: string;
 }

@@ -25,3 +25,20 @@ export function selectedMealTotal(
   }
   return Number.isFinite(total) ? Math.round(total * 100) / 100 : undefined;
 }
+
+/** A replacement may reuse only visible options still on this exact dish. */
+export function savedChoices(
+  detail: Detail,
+  piece?: { menuId: number; itemId: number; selections?: Record<string, number[]> | null },
+) {
+  const choices: Record<string, number[]> = {};
+  if (piece?.menuId !== detail.menuId || piece.itemId !== detail.itemId || !piece.selections)
+    return choices;
+  for (const mod of detail.modifiers) {
+    const ids = piece.selections[mod.id];
+    if (!Array.isArray(ids)) continue;
+    const valid = mod.options.filter((o) => ids.includes(o.id)).map((o) => o.id);
+    if (valid.length && valid.length <= (mod.max ?? Infinity)) choices[mod.id] = valid;
+  }
+  return choices;
+}

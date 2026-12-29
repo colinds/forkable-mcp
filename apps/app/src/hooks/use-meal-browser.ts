@@ -65,7 +65,7 @@ export function useMealBrowser() {
       ? queries.search(upcoming.deliveryId, navigation.query ?? "")
       : { queryKey: ["search"], queryFn: skipToken },
   );
-  const menus = menusQuery.data ?? noMenus;
+  const menus = menusQuery.data?.menus ?? noMenus;
   const detail = target ? detailQuery.data : undefined;
   const listedItem = target
     ? menus
@@ -165,6 +165,7 @@ export function useMealBrowser() {
       deliveries,
       delivery,
       menus,
+      savedPreferences: menusQuery.data?.savedPreferences,
       mealsLoading:
         menusQuery.isLoading ||
         (serverSearch && searchQuery.isLoading) ||

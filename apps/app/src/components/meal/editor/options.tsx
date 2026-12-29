@@ -4,6 +4,7 @@ import { money } from "@forkable-mcp/shared/currency.ts";
 import { Button } from "@/app/components/button.tsx";
 import type { MealEditorController } from "@/app/hooks/use-meal-editor.ts";
 import type { ReactNode } from "react";
+import { DietCheck } from "./diet-check.tsx";
 import { MealSkipAction } from "./skip-action.tsx";
 
 export function MealOptions({
@@ -86,6 +87,7 @@ export function MealOptions({
             </fieldset>
           );
         })}
+        <DietCheck deliveryId={delivery.deliveryId} detail={meal} choices={state.choices} />
         {meal.instructionsAllowed && (
           <div>
             <label className="form-label" htmlFor="meal-notes">

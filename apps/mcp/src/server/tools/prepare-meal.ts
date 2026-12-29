@@ -15,6 +15,7 @@ import {
   prepareMealResultSchema,
   mealConfigurationInputSchema,
 } from "@forkable-mcp/shared/contracts/preparation.ts";
+import { savedChoices } from "@forkable-mcp/shared/meal-options.ts";
 import { mealForm, mealFormChoices } from "../forms/meal.ts";
 import { loadDeliveries, findDelivery, loadMenusByIds } from "../order/data.ts";
 import { itemDetail, resolveExactItem, fmtItemDetail } from "../order/menu.ts";
@@ -86,7 +87,7 @@ export function registerPrepareMealTool(server: McpServer): void {
         (source?.menuId === args.menuId && source.itemId === args.itemId
           ? (source.instructions ?? undefined)
           : undefined);
-      const form = mealForm(detail, replacements, instructions);
+      const form = mealForm(detail, replacements, instructions, savedChoices(detail, source));
       const requestState = createHash("sha256")
         .update(
           JSON.stringify({

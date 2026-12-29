@@ -1,4 +1,5 @@
 import {
+  mealRestrictionsInputSchema,
   setMealInputSchema,
   type SetMealInput,
   removeMealInputSchema,
@@ -12,8 +13,17 @@ import { buildSelectionsHash, resolveItemModifiers } from "@/server/order/select
 import { evaluateGuards, ownPieces } from "@/server/order/guards.ts";
 import { formatMoney, formatDay } from "@/server/order/format.ts";
 import { type Delivery, type MenuItem } from "@/server/order/types.ts";
-import { guard, gateCtx, WRITE_NOTE, APP_TOOL_META } from "@/server/tools/shared.ts";
-import { loadDeliveries, findDelivery, loadMenusByIds } from "@/server/order/data.ts";
+import { withReauth } from "@forkable-mcp/shared/contracts/errors.ts";
+import { mealRestrictionsSchema } from "@forkable-mcp/shared/contracts/meals.ts";
+import { appResult, errResult } from "../results.ts";
+import { mealConflicts } from "../order/diets.ts";
+import { guardRead, guard, gateCtx, WRITE_NOTE, APP_TOOL_META } from "@/server/tools/shared.ts";
+import {
+  loadDeliveries,
+  findDelivery,
+  loadMenusByIds,
+  loadMenuDelivery,
+} from "@/server/order/data.ts";
 import { resolveExactItem } from "@/server/order/menu.ts";
 import { resolveOwnedSource } from "@/server/order/ownership.ts";
 
@@ -103,19 +113,15 @@ async function planMeal(
         message: `Menu ${menuId} isn't listed as available for delivery ${d.id}; Forkable may reject it.`,
       });
   }
-  try {
-    const result = await client.query<{ conflicts?: string[] | null }>(
-      "mealRestrictions",
-      { userId, menuId, itemId, customization: JSON.stringify(selectionsHash) },
-      "conflicts",
-    );
-    for (const conflict of result?.conflicts ?? [])
+  const conflicts = await mealConflicts(client, userId, menuId, itemId, selectionsHash);
+  if (conflicts) {
+    for (const conflict of conflicts)
       guards.push({
         code: "diet_conflict",
         level: "warn",
         message: `Conflicts with your dietary preferences: ${conflict}.`,
       });
-  } catch {
+  } else {
     guards.push({
       code: "diet_check_unavailable",
       level: "warn",
@@ -133,6 +139,43 @@ async function planMeal(
 
 function instructionsSummary(instructions?: string): string {
   return instructions?.trim() ? `; instructions: ${JSON.stringify(instructions)}` : "";
+}
+
+export function registerMealRestrictionsTool(server: McpServer) {
+  server.registerTool(
+    "get_meal_restrictions",
+    {
+      title: "Check meal preferences",
+      description:
+        "Check a customized meal against your saved Forkable preferences. Null means unchecked.",
+      _meta: APP_TOOL_META,
+      annotations: { readOnlyHint: true, openWorldHint: true },
+      inputSchema: mealRestrictionsInputSchema,
+      outputSchema: withReauth(mealRestrictionsSchema),
+    },
+    async (args) =>
+      guardRead(async (client) => {
+        const { delivery, userId } = await loadMenuDelivery(client, args.deliveryId);
+        if (!delivery?.availableMenuIds?.includes(args.menuId))
+          return errResult("Meal is not on this delivery.");
+        const { selectionsHash, violations } = await configureMeal(client, delivery, args);
+        if (violations.length)
+          return errResult("Complete the meal options before checking preferences.");
+        const conflicts = await mealConflicts(
+          client,
+          userId,
+          args.menuId,
+          args.itemId,
+          selectionsHash,
+        );
+        return appResult(
+          mealRestrictionsSchema,
+          conflicts?.join(", ") ||
+            (conflicts ? "No conflicts reported." : "Preferences unchecked."),
+          { conflicts },
+        );
+      }),
+  );
 }
 
 export function registerSetMealTool(server: McpServer, writeGate: WriteGate): void {

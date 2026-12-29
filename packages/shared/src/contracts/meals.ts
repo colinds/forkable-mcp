@@ -36,12 +36,21 @@ const mealSchema = z.object({
   cancellationPending: z.boolean(),
   canSwapAtCapacity: z.boolean().optional(),
   instructions: z.string().optional(),
+  selections: z.record(z.string(), z.array(z.number().int())).optional(),
+  isLateOrder: z.boolean().optional(),
   group: z.string().nullable().optional(),
   isConfirmed: z.boolean().nullable().optional(),
   rating: ratingSchema.nullable().optional(),
 });
 
+const orderingFields = {
+  isReadOnly: z.boolean().optional(),
+  pastLateOrderDeadline: z.boolean().optional(),
+  canRequestChanges: z.boolean().optional(),
+};
+
 const deliverySchema = z.object({
+  ...orderingFields,
   deliveryId: z.number().int(),
   date: z.string(),
   service: z.string().nullable(),
@@ -64,6 +73,7 @@ const itemSchema = z.object({
   diet: z.string().nullable().optional(),
   ingredients: z.array(ingredientCategorySchema).optional(),
   hasModifiers: z.boolean().optional(),
+  excludedByPreferences: z.boolean().optional(),
   description: z.string().nullable().optional(),
 });
 
@@ -101,7 +111,11 @@ const recommendationSchema = z.object({
 
 export const deliveriesSchema = z.object({ deliveries: z.array(deliverySchema) });
 
-export const menusSchema = z.object({ menus: z.array(menuSchema) });
+export const menusSchema = z.object({
+  menus: z.array(menuSchema),
+  savedPreferences: z.array(z.string()).optional(),
+});
+export const mealRestrictionsSchema = z.object({ conflicts: z.array(z.string()).nullable() });
 
 export const itemDetailSchema = z.object({ item: detailSchema });
 
@@ -131,6 +145,7 @@ export type Recommendation = z.infer<typeof recommendationSchema>;
 
 export const deliveryStatusSchema = z.object({
   status: z.object({
+    ...orderingFields,
     deliveryId: z.number().int(),
     date: z.string(),
     fulfillment: z.string().nullable(),
@@ -171,6 +186,7 @@ export type DeliveryStatus = z.infer<typeof deliveryStatusSchema>["status"];
 export const getMenusResultSchema = z
   .object({
     menus: menusSchema.shape.menus.optional(),
+    savedPreferences: menusSchema.shape.savedPreferences,
     item: itemDetailSchema.shape.item.optional(),
   })
   .refine(

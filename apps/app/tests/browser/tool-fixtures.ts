@@ -91,6 +91,15 @@ export function createToolFixtures(config: ResolvedFixtureConfig) {
         content: [{ type: "text", text: "Forkable session expired. Sign in again." }],
       };
     let result: Record<string, unknown> = {};
+    if (args.name === "get_meal_restrictions") {
+      const selected = (
+        args.arguments?.modifiers as { options: number[] }[] | undefined
+      )?.[0]?.options.includes(4);
+      if (config.dietCheck === "slow" && selected)
+        await new Promise((resolve) => setTimeout(resolve, 700));
+      if (config.dietCheck === "unavailable") return { isError: true, content: [] };
+      result = { conflicts: config.dietCheck && selected ? ["soy_allergy"] : [] };
+    }
     if (args.name === "list_deliveries")
       result = {
         deliveries:
@@ -104,6 +113,9 @@ export function createToolFixtures(config: ResolvedFixtureConfig) {
                   club: "Office",
                   status: "confirmed",
                   fulfillment: "initial",
+                  isReadOnly: config.late ? true : undefined,
+                  pastLateOrderDeadline: config.late ? config.late === "closed" : undefined,
+                  canRequestChanges: config.late ? config.late === "open" : undefined,
                   meals: [
                     {
                       pieceId: "a",
@@ -112,6 +124,8 @@ export function createToolFixtures(config: ResolvedFixtureConfig) {
                       cancellationPending: false,
                       name: changed ? item.name : "Chicken rice bowl",
                       instructions: config.currentNotes,
+                      selections: config.savedChoices ? { "3": [4], "6": [888] } : undefined,
+                      isLateOrder: config.late ? true : undefined,
                     },
                     {
                       pieceId: "b",
@@ -241,12 +255,16 @@ export function createToolFixtures(config: ResolvedFixtureConfig) {
                   required: true,
                   min: 1,
                   max: 1,
-                  options: [{ id: 4, name: "Kimchi", price: 1 }],
+                  options: [
+                    { id: 4, name: "Kimchi", price: 1 },
+                    ...(config.dietCheck ? [{ id: 5, name: "Rice", price: 0 }] : []),
+                  ],
                 },
               ],
             },
           }
         : {
+            savedPreferences: config.personalized ? ["Vegetarian", "Soy allergy"] : [],
             menus: [
               {
                 menuId: 10,
@@ -260,6 +278,7 @@ export function createToolFixtures(config: ResolvedFixtureConfig) {
                 items: [
                   {
                     ...item,
+                    excludedByPreferences: config.personalized,
                     name: "Another bowl",
                     price: 22,
                     diet: "Omnivore",

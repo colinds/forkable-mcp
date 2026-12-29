@@ -647,6 +647,13 @@ html[data-display-mode="inline"] #app:has(.meal-page) {
 .menu-browser > h2 {
   margin-bottom: 14px;
 }
+.saved-preferences .option {
+  padding-bottom: 4px;
+}
+.saved-preferences .muted {
+  margin: 0 0 8px 28px;
+  font-size: 0.875rem;
+}
 .search-toolbar {
   display: flex;
   align-items: center;

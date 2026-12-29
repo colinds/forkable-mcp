@@ -415,6 +415,41 @@ describe("chat meal preparation", () => {
     expect(mutations).toHaveLength(0);
   });
 
+  test("the edit form defaults to valid choices from the exact owned item", async () => {
+    ForkableClient.prototype.gql = (async () => ({
+      me: { id: userId },
+      myDeliveries: [
+        {
+          id: 1,
+          availableMenuIds: [10],
+          orders: [
+            {
+              id: 1,
+              pieces: [
+                {
+                  id: "own",
+                  userId,
+                  menuId: 10,
+                  itemId: 20,
+                  selections: { "3": [5], "6": [8, 999] },
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    })) as typeof ForkableClient.prototype.gql;
+    const { client, forms } = await modern(() => ({ action: "cancel" }));
+    await client.callTool({ name: "prepare_meal", arguments: args });
+    expect(forms[0]?.properties).toMatchObject({
+      modifier_3: { default: "5" },
+      modifier_6: { default: ["8"] },
+    });
+    await client.callTool({ name: "prepare_meal", arguments: { ...args, mode: "add" } });
+    expect(forms[1]?.properties.modifier_3).not.toHaveProperty("default");
+    expect(mutations).toEqual([]);
+  });
+
   test("clients without forms receive the same weekly shortlist with safe images", async () => {
     menu.sections[0]!.items[0]!.imageUrl = photo;
     const { client, forms } = await modern(undefined, false);

@@ -6,12 +6,12 @@ import { type Delivery, type Menu, type MenuSummary } from "@/server/order/types
 const RATING_SEL = "id level reasons comment forGuest allowRatingFollowUps attachment";
 
 const DELIVERY_CORE =
-  "id state simpleState forDeliveryAt userConfirmed copayAmount availableMenuIds " +
+  "id state simpleState forDeliveryAt userConfirmed isReadOnly pastLateOrderDeadline canRequestChanges copayAmount availableMenuIds " +
   "allowanceType weeklyAllowance weeklyAllowanceAvailable forBuffet afternoon " +
   "deliveryWindow serviceWindow { baseTime name } club { id name market { timezone } }";
 
 const PIECE_CORE =
-  "id itemId menuId userId name price instructions group isConfirmed isLateSwappable isRemoval requestStatus isLateOrder " +
+  "id itemId menuId userId name price instructions selections group isConfirmed isLateSwappable isRemoval requestStatus isLateOrder " +
   `userRating { ${RATING_SEL} }`;
 
 const ORDER_CORE =
@@ -78,19 +78,33 @@ export async function loadDeliveries(
   from?: string,
   sel: string = DELIVERY_SEL,
   to?: string,
-): Promise<{ deliveries: Delivery[]; userId: number }> {
+  meFields: "id" | "id restrictions" = "id",
+) {
   // Never send Forkable a bare `from`; it changes the query to week-bucket semantics.
-  const doc = buildQuery("myDeliveries", deliveryRange(from, to), sel, ["me { id }"]);
-  const data = await client.gql<{ myDeliveries?: Delivery[]; me?: { id: number } }>(doc);
+  const doc = buildQuery("myDeliveries", deliveryRange(from, to), sel, [`me { ${meFields} }`]);
+  const data = await client.gql<{
+    myDeliveries?: Delivery[];
+    me?: { id: number; restrictions?: string[] | null };
+  }>(doc);
   if (data.me?.id == null) throw new Error("Forkable did not report your user id.");
-  return { deliveries: data.myDeliveries ?? [], userId: data.me.id };
+  return {
+    deliveries: data.myDeliveries ?? [],
+    userId: data.me.id,
+    restrictions: data.me.restrictions,
+  };
 }
 
 export const findDelivery = (ds: Delivery[], id: number) => ds.find((d) => d.id === id);
 
 export async function loadMenuDelivery(client: ForkableClient, deliveryId: number) {
-  const { deliveries, userId } = await loadDeliveries(client, undefined, MENU_DELIVERY_SEL);
-  return { delivery: findDelivery(deliveries, deliveryId), userId };
+  const { deliveries, userId, restrictions } = await loadDeliveries(
+    client,
+    undefined,
+    MENU_DELIVERY_SEL,
+    undefined,
+    "id restrictions",
+  );
+  return { delivery: findDelivery(deliveries, deliveryId), userId, restrictions };
 }
 
 export async function loadMenuSummaries(
@@ -111,27 +125,4 @@ export async function loadMenusByIds(
   ids: number[],
 ): Promise<Menu[]> {
   return (await client.query<Menu[]>("menus", { ids, clubId: d.club?.id }, MENU_SEL)) ?? [];
-}
-
-/** Cache public diet-level labels after the first successful fetch. */
-let dietLabels: Map<number, string> | undefined;
-
-export async function loadDietLabels(client: ForkableClient): Promise<Map<number, string>> {
-  if (dietLabels) return dietLabels;
-  try {
-    const diets = await client.query<{ level?: number; label?: string }[]>(
-      "diets",
-      undefined,
-      "level label",
-    );
-    dietLabels = new Map(
-      (diets ?? []).flatMap((x) =>
-        x.level != null && x.label ? [[x.level, x.label] as const] : [],
-      ),
-    );
-  } catch {
-    // Do not cache failures.
-    return new Map();
-  }
-  return dietLabels;
 }

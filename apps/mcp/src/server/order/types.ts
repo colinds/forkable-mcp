@@ -62,6 +62,7 @@ export interface Piece {
   userId?: number;
   name?: string | null;
   instructions?: string | null;
+  selections?: SelectionsHash | null;
   nonHiddenAttributes?: { label?: string; value?: string }[];
   group?: string | null;
   isConfirmed?: boolean | null;
@@ -100,6 +101,9 @@ export interface Delivery {
   simpleState?: string;
   forDeliveryAt?: string; // Floating local wall clock despite its Z suffix.
   userConfirmed?: boolean;
+  isReadOnly?: boolean | null;
+  pastLateOrderDeadline?: boolean | null;
+  canRequestChanges?: boolean | null;
   copayAmount?: number;
   availableMenuIds?: number[];
   allowanceType?: string;

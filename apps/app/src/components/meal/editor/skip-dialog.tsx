@@ -1,3 +1,4 @@
+import { orderingNotice } from "@forkable-mcp/shared/ordering.ts";
 import { Button } from "@/app/components/button.tsx";
 import { Dialog } from "@/app/components/dialog.tsx";
 import { DeliveryMetadata } from "@/app/components/delivery-metadata.tsx";
@@ -30,7 +31,13 @@ export function SkipMealDialog({
         Skip {meal.name ?? "this meal"}?
       </h2>
       <DeliveryMetadata date={delivery.date} service={delivery.service} />
-      <p>This removes only this meal from your delivery.</p>
+      {delivery.isReadOnly ? (
+        <p className="notice">
+          {orderingNotice(delivery)} A late cancellation may require a pass and approval.
+        </p>
+      ) : (
+        <p>This removes only this meal from your delivery.</p>
+      )}
       {notice && problem && (
         <p role="alert" className="notice error">
           {notice}

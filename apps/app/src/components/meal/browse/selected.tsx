@@ -59,7 +59,11 @@ export function SelectedMeals({
                   caption={
                     meal.cancellationPending
                       ? "Removal pending"
-                      : ["Selected", mealStatus?.group ? `Group ${mealStatus.group}` : null]
+                      : [
+                          meal.isLateOrder ? "Late order" : "Selected",
+                          meal.canSwapAtCapacity ? "Still swappable" : null,
+                          mealStatus?.group ? `Group ${mealStatus.group}` : null,
+                        ]
                           .filter(Boolean)
                           .join(" · ")
                   }

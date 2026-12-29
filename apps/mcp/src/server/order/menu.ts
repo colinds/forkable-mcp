@@ -1,3 +1,4 @@
+import type { menuPreferences } from "./diets.ts";
 import type { ForkableClient } from "../net/client.ts";
 import { loadMenusByIds } from "./data.ts";
 import { type Menu as PublicMenu, type Detail } from "@forkable-mcp/shared/contracts/meals.ts";
@@ -86,13 +87,13 @@ export function resolveExactItem(
 /** Menu and item identity plus the fields needed to choose what to order. */
 export function compactMenus(
   menus: MenuSummary[],
-  diets?: Map<number, string>,
-  indicators?: Awaited<ReturnType<typeof loadMenuIndicators>>,
+  preferences: ReturnType<typeof menuPreferences>,
+  indicators: Awaited<ReturnType<typeof loadMenuIndicators>>,
 ): PublicMenu[] {
   return menus.map((m) => ({
     menuId: m.id,
     name: m.displayName || m.name || `menu ${m.id}`,
-    capacityStatus: indicators?.capacity.get(m.id),
+    capacityStatus: indicators.capacity.get(m.id),
     items: m.sections
       .flatMap((section) => section.items)
       .map((item) => ({
@@ -101,10 +102,9 @@ export function compactMenus(
         price: item.price ?? null,
         imageUrl: item.imageUrl ?? null,
         description: item.description ?? null,
-        diet: item.dietLevel != null ? (diets?.get(item.dietLevel) ?? null) : null,
-        ingredients: indicators
-          ? ingredientCategories(item.ingredientTags, indicators.groups)
-          : undefined,
+        diet: item.dietLevel != null ? (preferences.byLevel.get(item.dietLevel) ?? null) : null,
+        ingredients: ingredientCategories(item.ingredientTags, indicators.groups),
+        excludedByPreferences: preferences.excludes(item) || undefined,
         hasModifiers: (item.modifiers?.length ?? 0) > 0,
       })),
   }));

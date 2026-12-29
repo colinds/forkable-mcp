@@ -1,11 +1,12 @@
 import { type McpServer } from "@modelcontextprotocol/server";
 import { formatMoney } from "@/server/order/format.ts";
+import { loadDiets } from "../order/diets.ts";
 import { ok } from "@/server/results.ts";
 import { guard } from "@/server/tools/shared.ts";
 
 // `roles` is a feature-flag JSON scalar, not a member-role list.
 const ME_SELECTION =
-  "id firstName lastName fullName email isGuest mfaEnabled validCreditCard " +
+  "id firstName lastName fullName email restrictions isGuest mfaEnabled validCreditCard " +
   "remainingLateOrdersMonthOf mealClubAutoOrder";
 
 /** Read-only club policy. `allowanceMealLimit` is a boolean, not a count. */
@@ -70,6 +71,7 @@ interface Me {
   email?: string;
   mfaEnabled?: boolean;
   validCreditCard?: boolean;
+  restrictions?: string[];
   isGuest?: boolean;
   remainingLateOrdersMonthOf?: number;
 }
@@ -124,7 +126,14 @@ export function registerProfileTool(server: McpServer): void {
         const policy = clubs.length
           ? `\n\nYour club${clubs.length > 1 ? "s" : ""}:\n${clubs.map(fmtClubPolicy).join("\n")}`
           : "";
-        return ok(fmtProfile(me, clubs) + policy);
+        const diets = me.restrictions?.length ? await loadDiets(client) : [];
+        const labels = me.restrictions?.map(
+          (name) => diets.find((d) => d.name === name)?.label ?? name,
+        );
+        const saved = labels
+          ? "\n  Dietary preferences: " + (labels.join(", ") || "none saved")
+          : "";
+        return ok(fmtProfile(me, clubs) + saved + policy);
       }),
   );
 }

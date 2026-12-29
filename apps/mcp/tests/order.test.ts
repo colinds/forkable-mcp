@@ -1231,12 +1231,14 @@ describe("money reaches the rendered line", () => {
     expect(compactDelivery(d)).not.toHaveProperty("companyLimit");
   });
 
-  test("the compact read omits server policy signals", () => {
-    const wire = { id: 4, isReadOnly: true, pastLateOrderDeadline: true, canRequestChanges: false };
-    const compact = compactDelivery(wire);
-    expect(compact).not.toHaveProperty("isReadOnly");
-    expect(compact).not.toHaveProperty("pastLateOrderDeadline");
-    expect(compact).not.toHaveProperty("canRequestChanges");
+  test("ordering notices distinguish a late window, a closed deadline and missing signals", () => {
+    const wire = { id: 4, isReadOnly: true, pastLateOrderDeadline: false, canRequestChanges: true };
+    expect(fmtDelivery(wire)).toContain("Late orders may still be available");
+    const closed = { ...wire, pastLateOrderDeadline: true, canRequestChanges: false };
+    expect(fmtDelivery(closed)).toContain("Change requests are closed");
+    expect(fmtDelivery(closed)).not.toContain("may still be available");
+    expect(compactDelivery({ id: 4 })).not.toHaveProperty("canRequestChanges");
+    expect(fmtDelivery({ id: 4 })).not.toContain("closed");
   });
 });
 

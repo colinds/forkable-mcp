@@ -1,3 +1,4 @@
+import { orderingNotice } from "@forkable-mcp/shared/ordering.ts";
 import { BrowserToolbar } from "@/app/components/browser-toolbar.tsx";
 import { ArrowLeft } from "lucide-react";
 import { IconButton } from "@/app/components/icon-button.tsx";
@@ -25,6 +26,7 @@ export function MealBrowserPage() {
   const { state, presentation, editing } = browser;
   const compact = presentation !== "browse";
   const inlineEditor = displayMode === "inline" && editing;
+  const [usePreferences, setUsePreferences] = useState(true);
   const view = useMemo(
     () =>
       menuView({
@@ -33,6 +35,7 @@ export function MealBrowserPage() {
         query: state.query,
         filters: state.filters,
         searchMatches: state.searchMatches,
+        usePreferences,
         layout: presentation === "meals" ? "results" : undefined,
       }),
     [
@@ -41,6 +44,7 @@ export function MealBrowserPage() {
       state.query,
       state.filters,
       state.searchMatches,
+      usePreferences,
       presentation,
     ],
   );
@@ -52,6 +56,7 @@ export function MealBrowserPage() {
       : undefined,
   );
   const { delivery, busy, notice, problem } = state;
+  const deadline = delivery && !isPastDelivery(delivery.date) ? orderingNotice(delivery) : "";
   const [opener, setOpener] = useState<HTMLElement>();
   function openFullView() {
     setDisplayError(undefined);
@@ -141,6 +146,7 @@ export function MealBrowserPage() {
                   onSelect={browser.setDelivery}
                 />
               )}
+              {deadline && <p className="notice">{deadline}</p>}
               {presentation !== "meals" && delivery && (
                 <SelectedMeals
                   delivery={delivery}
@@ -183,8 +189,29 @@ export function MealBrowserPage() {
                       onQueryChange={browser.setQuery}
                       busy={busy}
                       onChange={browser.setFilters}
-                      onClear={browser.clearFilters}
+                      onClear={() => {
+                        setUsePreferences(false);
+                        browser.clearFilters();
+                      }}
                     />
+                    {!!state.savedPreferences?.length && (
+                      <div className="saved-preferences">
+                        <label className="option">
+                          <input
+                            type="checkbox"
+                            checked={usePreferences}
+                            disabled={busy}
+                            onChange={(event) => setUsePreferences(event.currentTarget.checked)}
+                          />
+                          Use my preferences · {state.savedPreferences.join(" · ")}
+                        </label>
+                        {usePreferences && (
+                          <p className="muted">
+                            Based on reported ingredients. Some ingredients may be missing.
+                          </p>
+                        )}
+                      </div>
+                    )}
                     {(!compact || state.filters.recommendedOnly) &&
                       state.recommendationsUnavailable && (
                         <p className="muted" role="status">

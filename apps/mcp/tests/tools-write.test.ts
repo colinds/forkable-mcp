@@ -57,7 +57,7 @@ describe("write tool planning", () => {
   let menuReads: number;
   let clubMenus: Map<number, Menu[]>;
   let dietChecks: number;
-  let dietResponse: string[] | Error;
+  let dietResponse: string[] | null | Error;
   let handlers: Map<string, ToolHandler>;
   let mutations: {
     name: string;
@@ -357,6 +357,55 @@ describe("write tool planning", () => {
       "sourcePieceId cannot be used when mode is add",
     );
     expect(dietChecks).toBe(0);
+    expect(mutations).toEqual([]);
+  });
+
+  test("live advisory and preview check the same customized meal including hidden defaults", async () => {
+    menus[0]!.sections[0]!.items[0]!.modifiers = [
+      {
+        id: 1,
+        required: true,
+        max: 1,
+        options: [
+          { id: 2, name: "Tofu" },
+          { id: 3, name: "Rice" },
+        ],
+      },
+      { id: 4, hidden: true, required: true, options: [{ id: 5, name: "Side" }] },
+    ];
+    const seen: unknown[] = [];
+    const query = ForkableClient.prototype.query;
+    ForkableClient.prototype.query = async function (this: ForkableClient, root, args, selection) {
+      if (root === "mealRestrictions") seen.push(args);
+      return query.call(this, root, args, selection);
+    } as typeof ForkableClient.prototype.query;
+    const args = {
+      deliveryId: 1,
+      menuId: MENU_ID,
+      itemId: ITEM_ID,
+      modifiers: [{ modifier: 1, options: [2] }],
+    };
+    dietResponse = ["soy"];
+    const read = handlers.get("get_meal_restrictions")!;
+    expect(structured(await read(args))).toEqual({ conflicts: ["soy"] });
+    expect(seen).toEqual([
+      {
+        userId: USER_ID,
+        menuId: MENU_ID,
+        itemId: ITEM_ID,
+        customization: JSON.stringify({ "1": [2], "4": [5] }),
+      },
+    ]);
+    const preview = await handlers.get("set_meal")!(args);
+    expect(seen).toEqual([seen[0], seen[0]]);
+    expect(structured(preview).warnings).toMatchObject([{ code: "diet_conflict" }]);
+    dietResponse = null;
+    expect(structured(await read(args))).toEqual({ conflicts: [] });
+    dietResponse = new Error("offline");
+    expect(structured(await read(args))).toEqual({ conflicts: null });
+    const invalid = await read({ ...args, modifiers: [{ modifier: 1, options: [] }] });
+    expect(invalid.isError).toBe(true);
+    expect(seen).toHaveLength(4);
     expect(mutations).toEqual([]);
   });
 

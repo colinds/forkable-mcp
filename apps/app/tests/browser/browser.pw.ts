@@ -2608,3 +2608,117 @@ test("typing filters locally and submitting uses Forkable search", async ({ page
   await expect(results.getByRole("button", { name: /Another bowl/ })).toBeVisible();
   await expect(results.getByRole("button", { name: /Spicy tofu/ })).toHaveCount(0);
 });
+
+test("saved preferences start active, intersect with search and can be cleared without changing the account", async ({
+  page,
+}) => {
+  await page.goto(fixtureUrl({ personalized: true, context: {} }));
+  const ui = page.frameLocator("iframe");
+  const prefs = ui.getByRole("checkbox", { name: /Use my preferences.*Vegetarian.*Soy allergy/ });
+  const cards = ui.getByRole("region", { name: "Available meals" }).getByRole("button");
+  await expect(prefs).toBeChecked();
+  await expect(cards).toHaveCount(1);
+  await ui.getByRole("searchbox").fill("Another");
+  await expect(cards).toHaveCount(0);
+  await prefs.uncheck();
+  await expect(cards).toHaveAccessibleName(/Another bowl/);
+  await ui.getByRole("searchbox").fill("");
+  await expect(cards).toHaveCount(2);
+  await prefs.check();
+  await expect(cards).toHaveAccessibleName(/Spicy tofu/);
+  await ui.getByRole("button", { name: /^Filters/ }).click();
+  await ui.getByRole("button", { name: "Clear search and filters" }).click();
+  await expect(cards).toHaveCount(2);
+  const host = await page.evaluate(() => {
+    const h = window as unknown as { contextUpdates: unknown[]; calls: { name: string }[] };
+    return { context: JSON.stringify(h.contextUpdates), tools: h.calls.map((c) => c.name) };
+  });
+  expect(host.context).not.toContain("Soy allergy");
+  expect(host.tools).not.toContain("set_meal");
+});
+
+test("editing restores the matching owned selections, switches sources and submits only current options", async ({
+  page,
+}) => {
+  await page.goto(fixtureUrl({ savedChoices: true, currentNotes: "Less salt" }));
+  const ui = page.frameLocator("iframe");
+  await ui.getByRole("button", { name: /View Chicken rice bowl/ }).click();
+  const side = ui.getByLabel("Kimchi");
+  await expect(side).toBeChecked();
+  await expect(ui.getByRole("button", { name: "Replace meal · $16.00" })).toBeEnabled();
+  await ui.getByLabel("Meal to replace").selectOption("b");
+  await expect(side).not.toBeChecked();
+  await ui.getByLabel("Meal to replace").selectOption("a");
+  await expect(side).toBeChecked();
+  await ui.getByRole("button", { name: /Replace meal/ }).click();
+  await expect(ui.getByText(/Change sent/)).toBeVisible();
+  const writes = await page.evaluate(() =>
+    (window as unknown as { calls: { name: string; arguments: unknown }[] }).calls
+      .filter((c) => c.name === "set_meal")
+      .map((c) => c.arguments),
+  );
+  expect(writes).toHaveLength(2);
+  for (const request of writes)
+    expect(request).toMatchObject({
+      sourcePieceId: "a",
+      instructions: "Less salt",
+      modifiers: [{ modifier: 3, options: [4] }],
+    });
+});
+
+for (const dietCheck of ["conflict", "unavailable", "slow"] as const)
+  test(`editor checks only the current selection without starting a write (${dietCheck})`, async ({
+    page,
+  }) => {
+    await page.goto(fixtureUrl({ dietCheck, deliveryScenario: "no-meals" }));
+    const ui = page.frameLocator("iframe");
+    await ui.getByRole("button", { name: /View Spicy tofu/ }).click();
+    const calls = () =>
+      page.evaluate(() =>
+        (
+          window as unknown as {
+            calls: { name: string; arguments: { modifiers?: { options: number[] }[] } }[];
+          }
+        ).calls
+          .filter((c) => ["get_meal_restrictions", "set_meal"].includes(c.name))
+          .map((c) => [c.name, c.arguments.modifiers?.[0]?.options]),
+      );
+    await ui.getByLabel("Kimchi").check();
+    await expect.poll(calls).toEqual([["get_meal_restrictions", [4]]]);
+    if (dietCheck === "unavailable") {
+      await expect(ui.getByText(/preferences unchecked/)).toBeVisible();
+      await expect(ui.getByRole("button", { name: /Add meal/ })).toBeEnabled();
+      return;
+    }
+    const warning = ui.getByText(/Conflicts with.*soy allergy/);
+    if (dietCheck === "conflict") await expect(warning).toBeVisible();
+    await ui.getByRole("checkbox", { name: "Rice", exact: true }).check();
+    await expect.poll(calls).toEqual([
+      ["get_meal_restrictions", [4]],
+      ["get_meal_restrictions", [5]],
+    ]);
+    if (dietCheck === "slow") await page.waitForTimeout(750);
+    await expect(warning).toHaveCount(0);
+    await expect(ui.getByRole("button", { name: "Add meal · $15.00" })).toBeEnabled();
+  });
+
+for (const late of ["open", "closed"] as const)
+  test(`late-order signals follow the delivery into editing and cancellation (${late})`, async ({
+    page,
+  }) => {
+    await page.goto(fixtureUrl({ late }));
+    const ui = page.frameLocator("iframe");
+    const notice =
+      late === "open"
+        ? /Late orders may still be available.*request changes/
+        : /late-order deadline has passed.*requests are closed/;
+    await expect(ui.getByText(notice)).toBeVisible();
+    await expect(ui.getByText(/Late order · Group/)).toBeVisible();
+    await ui.getByRole("button", { name: /View Chicken rice bowl/ }).click();
+    const editor = ui.getByRole("region", { name: "Meal details" });
+    await expect(editor.getByText(notice)).toBeVisible();
+    await editor.getByRole("button", { name: "Skip meal" }).click();
+    await expect(ui.getByRole("dialog").getByText(/may require a pass/)).toBeVisible();
+    await ui.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(editor).toBeVisible();
+  });

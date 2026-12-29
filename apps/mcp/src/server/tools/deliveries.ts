@@ -18,7 +18,8 @@ import {
   loadDeliveries,
   findDelivery,
 } from "@/server/order/data.ts";
-import { deliveryListEntry } from "@/server/order/delivery.ts";
+import { orderingNotice } from "@forkable-mcp/shared/ordering.ts";
+import { deliveryListEntry, orderingFields } from "@/server/order/delivery.ts";
 
 export function registerDeliveryListTool(server: McpServer): void {
   server.registerTool(
@@ -94,38 +95,43 @@ export function registerDeliveryStatusTool(server: McpServer): void {
           return errResult(`Delivery ${deliveryId} not found. ${seen}`);
         }
         const s = deliveryStatus(d, userId);
-        return appResult(deliveryStatusSchema, formatDeliveryStatus(s), {
-          status: {
-            deliveryId: s.id,
-            date: s.date,
-            fulfillment: s.fulfillment,
-            delayed: s.delayed,
-            deliveryWindow: s.deliveryWindow,
-            timezone: s.timezone,
-            meals: s.meal.map((meal) => ({
-              pieceId: meal.pieceId,
-              orderId: meal.orderId,
-              name: meal.name,
-              price: meal.price,
-              options: meal.options,
-              venue: meal.venue,
-              group: meal.group,
-              isConfirmed: meal.isConfirmed,
-              cancellationPending: meal.cancellationPending,
-              rating: meal.rating,
-            })),
-            orders: s.orders.map((order) => ({
-              orderId: order.orderId,
-              venue: order.venue,
-              fulfillment: order.fulfillment,
-              etaStart: order.etaStart,
-              etaEnd: order.etaEnd,
-              dropoffCompletedAt: order.dropoffCompletedAt,
-              trackingUrl: order.trackingUrl,
-            })),
-            billing: s.billing,
+        return appResult(
+          deliveryStatusSchema,
+          [formatDeliveryStatus(s), orderingNotice(d)].filter(Boolean).join("\n"),
+          {
+            status: {
+              deliveryId: s.id,
+              ...orderingFields(d),
+              date: s.date,
+              fulfillment: s.fulfillment,
+              delayed: s.delayed,
+              deliveryWindow: s.deliveryWindow,
+              timezone: s.timezone,
+              meals: s.meal.map((meal) => ({
+                pieceId: meal.pieceId,
+                orderId: meal.orderId,
+                name: meal.name,
+                price: meal.price,
+                options: meal.options,
+                venue: meal.venue,
+                group: meal.group,
+                isConfirmed: meal.isConfirmed,
+                cancellationPending: meal.cancellationPending,
+                rating: meal.rating,
+              })),
+              orders: s.orders.map((order) => ({
+                orderId: order.orderId,
+                venue: order.venue,
+                fulfillment: order.fulfillment,
+                etaStart: order.etaStart,
+                etaEnd: order.etaEnd,
+                dropoffCompletedAt: order.dropoffCompletedAt,
+                trackingUrl: order.trackingUrl,
+              })),
+              billing: s.billing,
+            },
           },
-        });
+        );
       }),
   );
 }
