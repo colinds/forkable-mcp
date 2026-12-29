@@ -22,6 +22,7 @@ export function createToolFixtures(config: ResolvedFixtureConfig) {
   };
   function searchItems() {
     if (config.searchResults === "empty") return [];
+    if (config.menus === "restaurants") return [{ menuId: 10, itemId: 7 }];
     if (config.searchResults === "many")
       return Array.from({ length: 17 }, (_, index) => ({ menuId: 10, itemId: index + 100 }));
     return [{ menuId: 20, itemId: 7 }];
@@ -61,7 +62,8 @@ export function createToolFixtures(config: ResolvedFixtureConfig) {
     const refreshFailure = config.refreshFailure;
     if (
       failNextRefresh &&
-      ((refreshFailure === "list" && args.name === "list_deliveries") ||
+      ((refreshFailure === "menus" && args.name === "get_menus" && !args.arguments?.itemId) ||
+        (refreshFailure === "list" && args.name === "list_deliveries") ||
         (refreshFailure === "search" && args.name === "search_items"))
     ) {
       failNextRefresh = false;
@@ -138,6 +140,10 @@ export function createToolFixtures(config: ResolvedFixtureConfig) {
           meals: config.deliveryScenario === "date-statuses" && index === 1 ? [] : first.meals,
         }),
       );
+    }
+    if (args.name === "list_deliveries" && config.deliveryScenario === "reordered" && changed) {
+      const days = result.deliveries as { deliveryId: number; date: string }[];
+      days.push({ ...days[0]!, deliveryId: 2, date: "2026-10-04" });
     }
     if (args.name === "list_deliveries" && config.menus === "restaurants") {
       for (const delivery of result.deliveries as { meals: unknown[] }[])
@@ -332,6 +338,14 @@ export function createToolFixtures(config: ResolvedFixtureConfig) {
         ],
       };
     if (args.name === "set_meal" || args.name === "remove_meal") {
+      if (config.write.outcome === "reauth")
+        return {
+          isError: true,
+          structuredContent: { error: "forkable_reauth_required", reason: "expired" },
+          content: [{ type: "text", text: "Forkable session expired." }],
+        };
+      if (config.write.outcome === "planning-error")
+        return { isError: true, content: [{ type: "text", text: "Delivery 1 not found." }] };
       if (config.write.outcome === "blocked")
         return {
           isError: true,
@@ -341,6 +355,20 @@ export function createToolFixtures(config: ResolvedFixtureConfig) {
       if (args.arguments?.confirmToken) {
         if (config.write.delayMs)
           await new Promise((resolve) => setTimeout(resolve, config.write.delayMs));
+        if (config.write.outcome === "new-preview")
+          return {
+            isError: true,
+            content: [
+              { type: "text", text: "Here is a fresh preview. confirmToken: fixture-secret" },
+            ],
+            structuredContent: {
+              mode: "preview",
+              confirmationError: { reason: "expired", message: "Confirmation expired." },
+              summary: "Replace Pasta",
+              confirmToken: "fixture-secret",
+              expiresAt: new Date(Date.now() + 600000).toISOString(),
+            },
+          };
         if (config.write.outcome === "unknown")
           return {
             isError: true,
@@ -361,19 +389,22 @@ export function createToolFixtures(config: ResolvedFixtureConfig) {
           removed.set(id, pieces);
         }
         result = { mode: "executed" };
-      } else
+      } else {
+        const { totalCents = 1600, warning } = config.write;
         result = {
           mode: "preview",
+          totalCents: args.name === "set_meal" ? totalCents : undefined,
           summary:
             args.name === "remove_meal"
               ? "Remove Pasta from delivery 1"
-              : "Replace Pasta with Spicy tofu bowl (Kimchi) — $16.00",
+              : `Replace Pasta with Spicy tofu bowl (Kimchi) — ${totalCents == null ? "price unavailable" : "$" + (totalCents / 100).toFixed(2)}`,
           confirmToken: "fixture-token",
           expiresAt: new Date(
             Date.now() + (config.write.outcome === "expired" ? -1000 : 600000),
           ).toISOString(),
-          warnings: [{ message: "Fixture preview — no live order will be sent." }],
+          warnings: warning ? [{ message: warning }] : [],
         };
+      }
     }
     if (args.name === "list_deliveries") {
       for (const delivery of result.deliveries as {

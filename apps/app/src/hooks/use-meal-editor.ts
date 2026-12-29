@@ -20,7 +20,7 @@ export function useMealEditor(browser: MealBrowserController, detail: Detail) {
     requestedSource?.pieceId ?? (delivery?.meals.length === 1 ? delivery.meals[0]!.pieceId : "");
   function notesFor(pieceId: string | number) {
     const meal = delivery?.meals.find((candidate) => String(candidate.pieceId) === String(pieceId));
-    return detail && meal?.menuId === detail.menuId && meal.itemId === detail.itemId
+    return meal?.menuId === detail.menuId && meal.itemId === detail.itemId
       ? (meal.instructions ?? "")
       : "";
   }
@@ -30,25 +30,21 @@ export function useMealEditor(browser: MealBrowserController, detail: Detail) {
     instructions: notesFor(defaultSource),
   };
   const sourceMeal = delivery?.meals.find((meal) => String(meal.pieceId) === draft.source);
-  const soldOut = isMenuSoldOut(
-    browser.state.menus.find((menu) => menu.menuId === detail.menuId),
-    sourceMeal,
-  );
+  const menu = browser.state.menus.find((candidate) => candidate.menuId === detail.menuId);
+  const soldOut = isMenuSoldOut(menu, sourceMeal);
   function update(next: Partial<MealDraftValues>) {
     browser.clearFeedback();
     setEdited({ ...draft, ...next });
   }
-  const mealToSkip = delivery?.meals.find(
-    (meal) =>
-      String(meal.pieceId) === draft.source &&
-      meal.menuId === detail.menuId &&
-      meal.itemId === detail.itemId &&
-      !meal.cancellationPending,
-  );
+  const mealToSkip =
+    sourceMeal?.menuId === detail.menuId &&
+    sourceMeal.itemId === detail.itemId &&
+    !sourceMeal.cancellationPending
+      ? sourceMeal
+      : undefined;
   return {
     state: { ...browser.state, detail, ...draft },
     mealTotal: selectedMealTotal(detail, draft.choices),
-    back: browser.back,
     mealToSkip,
     soldOut,
     submit: () => {
@@ -69,12 +65,12 @@ export function useMealEditor(browser: MealBrowserController, detail: Detail) {
       }),
     askAboutMeal: browser.askAboutMeal
       ? () => {
-          if (!delivery || !detail) return;
+          if (!delivery) return;
           browser.askAboutMeal?.(
             createMealReference({
               delivery,
               detail,
-              restaurant: browser.state.menus.find((menu) => menu.menuId === detail.menuId)?.name,
+              restaurant: menu?.name,
               ...draft,
             }),
           );

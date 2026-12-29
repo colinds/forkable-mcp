@@ -124,6 +124,7 @@ for (const displayMode of ["inline", "fullscreen"] as const) {
       await ui.getByLabel("Kimchi").check();
       await expect(ui.getByRole("button", { name: /^(Replace|Add) meal ·/ })).toBeDisabled();
       await ui
+        .getByRole("region", { name: "Meal details" })
         .locator("form")
         .evaluate((form) =>
           form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })),
@@ -155,29 +156,28 @@ test("opening and closing a native modal preserves the scrolled browser", async 
   await expect(card).toBeFocused();
 });
 
-test("card intent prefetches options and reuses them when opened", async ({ page }) => {
+test("hover and keyboard navigation never fetch options until a meal opens", async ({ page }) => {
   await page.goto(fixtureUrl({ displayMode: "fullscreen", details: "held" }));
   const ui = page.frameLocator("iframe");
-  const card = ui.getByRole("button", { name: "View Spicy tofu bowl from Seoul Kitchen" });
-  await card.hover();
-  const requests = () =>
+  const cards = ui.locator(".meal-results .meal-card");
+  await cards.first().hover();
+  await cards.last().focus();
+  const calls = () =>
     page.evaluate(
       () =>
         (
           window as unknown as { calls: { name: string; arguments?: { itemId?: number } }[] }
-        ).calls.filter((call) => call.name === "get_menus" && call.arguments?.itemId === 7).length,
+        ).calls.filter((c) => c.name === "get_menus" && c.arguments?.itemId).length,
     );
-  await expect.poll(requests).toBe(1);
-  await expect(ui.getByRole("dialog")).toHaveCount(0);
+  await page.waitForTimeout(250);
+  expect(await calls()).toBe(0);
+  await cards.first().click();
+  await expect.poll(calls).toBe(1);
   await page.evaluate(() =>
     (window as unknown as { releaseDetail: (index: number) => void }).releaseDetail(0),
   );
-  await card.click();
   await expect(ui.getByLabel("Kimchi")).toBeVisible();
-  await expect(ui.getByRole("status", { name: "Loading meal details", exact: true })).toHaveCount(
-    0,
-  );
-  expect(await requests()).toBe(1);
+  expect(await calls()).toBe(1);
 });
 
 test("meal actions sit below the card and confirm before removing", async ({ page }) => {
@@ -453,7 +453,11 @@ test("duplicate skip confirmations send one removal and cannot close while pendi
 
 for (const deliveryScenario of ["historical", "no-meals"] as const) {
   test(`skip is absent for ${deliveryScenario} deliveries`, async ({ page }) => {
-    await page.goto(fixtureUrl({ deliveryScenario }));
+    const launch =
+      deliveryScenario === "historical"
+        ? { from: "2020-01-02", to: "2020-01-02", deliveryId: 1 }
+        : undefined;
+    await page.goto(fixtureUrl({ deliveryScenario, launch }));
     const ui = page.frameLocator("iframe");
     await expect(ui.getByRole("region", { name: "Selected meals" })).toBeVisible();
     await expect(ui.getByRole("button", { name: /^Skip / })).toHaveCount(0);
@@ -484,41 +488,55 @@ test("returning to the app refreshes delivery data without reloading menus", asy
   expect(calls.filter((call) => call.name === "set_meal")).toHaveLength(0);
 });
 
-test("initial delivery loading uses skeletons instead of text", async ({ page }) => {
-  await page.goto(fixtureUrl({ menuRead: { deliveryId: 1, response: "held" } }));
-  const ui = page.frameLocator("iframe");
-  const loading = ui.getByRole("status", { name: "Loading deliveries", exact: true });
-  await expect(loading).toBeVisible();
-  await expect(loading.locator(".skeleton").first()).toBeVisible();
-  const skeleton = loading.locator(".meal-card").first();
-  const border = await skeleton.evaluate((element) => getComputedStyle(element).borderColor);
-  await skeleton.hover();
-  await expect(skeleton).toHaveCSS("border-color", border);
-  await expect(skeleton).not.toHaveCSS("cursor", "pointer");
-  await expect(ui.getByText(/Loading (deliveries|meals)\u2026/)).toHaveCount(0);
-  await page.evaluate(() => (window as unknown as { releaseMenus: () => void }).releaseMenus());
-  await expect(loading).toHaveCount(0);
-  await expect(ui.getByRole("button", { name: /View Spicy tofu/ })).toBeVisible();
-});
-
-for (const view of ["delivery", "meals"] as const) {
-  test(`${view} startup skeleton matches its compact content`, async ({ page }) => {
+for (const view of ["delivery", "meals", "browse"] as const) {
+  test(`${view} starts independent reads before the menus resolve`, async ({ page }) => {
     await page.goto(
-      fixtureUrl({
-        launch: { name: "open_forkable", arguments: { view } },
-        menuRead: { deliveryId: 1, response: "held" },
-      }),
+      fixtureUrl({ launch: { view }, menuRead: { deliveryId: 1, response: "held" } }),
     );
     const ui = page.frameLocator("iframe");
-    const loading = ui.getByRole("status", { name: "Loading deliveries", exact: true });
-    await expect(loading).toBeVisible();
-    await expect(loading.locator(".date-strip")).toHaveCount(0);
-    await expect(loading.locator(".meal-card-horizontal")).toHaveCount(view === "delivery" ? 1 : 0);
-    await expect(loading.locator(".meals")).toHaveCount(view === "meals" ? 1 : 0);
+    if (view !== "meals") {
+      await expect(ui.getByRole("region", { name: "Selected meals" })).toContainText(
+        "Chicken rice bowl",
+      );
+      await expect(ui.getByRole("region", { name: "Delivery updates" })).toContainText(
+        "Reported due",
+      );
+    }
+    if (view !== "delivery") {
+      const loading = ui.getByRole("status", { name: "Loading meals", exact: true });
+      await expect(loading.locator(".skeleton").first()).toBeVisible();
+      const skeleton = loading.locator(".meal-card").first();
+      const border = await skeleton.evaluate((element) => getComputedStyle(element).borderColor);
+      await skeleton.hover();
+      await expect(skeleton).toHaveCSS("border-color", border);
+      await expect(skeleton).not.toHaveCSS("cursor", "pointer");
+    }
+    const calls = () =>
+      page.evaluate(() =>
+        (window as unknown as { calls: { name: string }[] }).calls.map((c) => c.name),
+      );
+    await expect.poll(calls).toContain("get_menus");
+    if (view === "delivery") expect(await calls()).not.toContain("recommend_meals");
+    else await expect.poll(calls).toContain("recommend_meals");
     await page.evaluate(() => (window as unknown as { releaseMenus: () => void }).releaseMenus());
-    await expect(loading).toHaveCount(0);
+    await expect(
+      ui.getByRole("button", { name: /View Spicy tofu|View Chicken rice/ }).first(),
+    ).toBeEnabled();
   });
 }
+
+test("exact dish details load while menu summaries are pending", async ({ page }) => {
+  await page.goto(
+    fixtureUrl({
+      launch: { deliveryId: 1, menuId: 10, itemId: 7 },
+      menuRead: { deliveryId: 1, response: "held" },
+    }),
+  );
+  const ui = page.frameLocator("iframe");
+  await expect(ui.getByLabel("Kimchi")).toBeVisible();
+  await page.evaluate(() => (window as unknown as { releaseMenus: () => void }).releaseMenus());
+  await expect(ui.getByLabel("Kimchi")).toBeEnabled();
+});
 
 test("slow date menus leave the browser and selected delivery visible", async ({ page }) => {
   await page.goto(
@@ -777,7 +795,7 @@ test("date cards pair selection labels with check and plus icons", async ({ page
       deliveryScenario: "date-statuses",
       appearance: "claude",
       theme: "dark",
-      launch: { name: "open_forkable", arguments: { from: "2026-10-05", to: "2026-10-09" } },
+      launch: { from: "2026-10-05", to: "2026-10-09" },
     }),
   );
   const ui = page.frameLocator("iframe");
@@ -1030,10 +1048,10 @@ test("chat receives delivery, search and modal context without confirmation toke
   await expect.poll(current).toMatchObject({ focusedMeal: null, search: "mango" });
 });
 
-test("meal tool results launch the exact meal and are not fetched twice", async ({ page }) => {
+test("exact meal launch fetches details once", async ({ page }) => {
   await page.goto(
     fixtureUrl({
-      launch: { name: "get_menus", arguments: { deliveryId: 1, menuId: 20, itemId: 7 } },
+      launch: { deliveryId: 1, menuId: 20, itemId: 7 },
     }),
   );
   const ui = page.frameLocator("iframe");
@@ -1046,10 +1064,10 @@ test("meal tool results launch the exact meal and are not fetched twice", async 
   expect(detailCalls).toHaveLength(1);
   expect(detailCalls[0]?.arguments).toMatchObject({ menuId: 20, itemId: 7 });
 });
-test("delivery results seed the browser and host fullscreen expansion works", async ({ page }) => {
+test("delivery range loads once and host fullscreen expansion works", async ({ page }) => {
   await page.goto(
     fixtureUrl({
-      launch: { name: "list_deliveries", arguments: { from: "2026-10-05", to: "2026-10-13" } },
+      launch: { from: "2026-10-05", to: "2026-10-13" },
       deliveryScenario: "dates",
     }),
   );
@@ -1072,7 +1090,7 @@ test("delivery results seed the browser and host fullscreen expansion works", as
   await expect(ui.getByRole("button", { name: "Open full view" })).toBeHidden();
   await page.goto(
     fixtureUrl({
-      launch: { name: "get_delivery_status", arguments: { deliveryId: 2 } },
+      launch: { deliveryId: 2 },
       deliveryScenario: "dates",
     }),
   );
@@ -1153,7 +1171,7 @@ test("historical status launches and refreshes its original range without upcomi
   await page.goto(
     fixtureUrl({
       deliveryScenario: "historical",
-      launch: { name: "get_delivery_status", arguments: { deliveryId: 1 } },
+      launch: { deliveryId: 1, from: "2020-01-02", to: "2020-01-02" },
     }),
   );
   const ui = page.frameLocator("iframe");
@@ -1209,7 +1227,7 @@ for (const empty of [false, true])
   }) => {
     await page.goto(
       fixtureUrl({
-        launch: { name: "search_items", arguments: { deliveryId: 1, query: "tofu" } },
+        launch: { deliveryId: 1, query: "tofu" },
         searchResults: empty ? "empty" : "default",
       }),
     );
@@ -1386,7 +1404,7 @@ for (const width of [375, 1000]) {
     );
     await page.goto(
       fixtureUrl({
-        launch: { name: "search_items", arguments: { deliveryId: 1, query: "tofu" } },
+        launch: { deliveryId: 1, query: "tofu" },
         context: {},
       }),
     );
@@ -1499,7 +1517,7 @@ for (const displayMode of ["inline", "fullscreen"] as const) {
       fixtureUrl({
         displayMode,
         details: "held",
-        launch: { name: "open_forkable", arguments: { deliveryId: 1, menuId: 10, itemId: 7 } },
+        launch: { deliveryId: 1, menuId: 10, itemId: 7 },
       }),
     );
     const ui = page.frameLocator("iframe");
@@ -1535,13 +1553,16 @@ for (const displayMode of ["inline", "fullscreen"] as const) {
 }
 
 test("host expansion preserves the search without refetching meals", async ({ page }) => {
-  await page.goto(
-    fixtureUrl({ launch: { name: "search_items", arguments: { deliveryId: 1, query: "tofu" } } }),
-  );
+  await page.goto(fixtureUrl({ launch: { deliveryId: 1, query: "tofu" } }));
   const ui = page.frameLocator("iframe");
   await expect(ui.getByRole("button", { name: /View Another bowl/ })).toBeEnabled();
   const countCalls = () =>
-    page.evaluate(() => (window as unknown as { calls: unknown[] }).calls.length);
+    page.evaluate(
+      () =>
+        (window as unknown as { calls: { name: string }[] }).calls.filter(
+          (call) => call.name !== "get_delivery_status",
+        ).length,
+    );
   const before = await countCalls();
   await page.evaluate(() =>
     (window as unknown as { changeDisplayMode: (mode: string) => void }).changeDisplayMode(
@@ -1564,7 +1585,7 @@ for (const failure of ["list", "search"] as const) {
   test(`server search retry preserves membership after ${failure} failure`, async ({ page }) => {
     await page.goto(
       fixtureUrl({
-        launch: { name: "search_items", arguments: { deliveryId: 1, query: "tofu" } },
+        launch: { deliveryId: 1, query: "tofu" },
         refreshFailure: failure,
       }),
     );
@@ -1593,10 +1614,10 @@ for (const failure of ["list", "search"] as const) {
   });
 }
 
-test("compact search stays focused after confirming a meal", async ({ page }) => {
-  await page.goto(
-    fixtureUrl({ launch: { name: "search_items", arguments: { deliveryId: 1, query: "tofu" } } }),
-  );
+test("a write refreshes availability without rerunning search or hidden reads", async ({
+  page,
+}) => {
+  await page.goto(fixtureUrl({ launch: { deliveryId: 1, query: "tofu" } }));
   const ui = page.frameLocator("iframe");
   await ui.getByRole("button", { name: /View Another bowl/ }).click();
   await ui.getByLabel("Meal to replace").selectOption("b");
@@ -1604,6 +1625,21 @@ test("compact search stays focused after confirming a meal", async ({ page }) =>
   await ui.getByRole("button", { name: "Replace meal" }).click();
   await expect(ui.getByText("Change sent. Delivery refreshed.")).toBeVisible();
   await expect(ui.getByRole("button", { name: /View Another bowl/ })).toBeFocused();
+  const reads = () =>
+    page.evaluate(() =>
+      (window as unknown as { calls: { name: string; arguments?: { itemId?: number } }[] }).calls
+        .filter((call) => call.arguments?.itemId == null)
+        .map((call) => call.name),
+    );
+  await expect
+    .poll(async () => (await reads()).filter((name) => name === "get_menus"))
+    .toHaveLength(2);
+  const calls = await reads();
+  expect(calls).not.toContain("get_delivery_status");
+  for (const name of ["list_deliveries", "get_menus"])
+    expect(calls.filter((n) => n === name)).toHaveLength(2);
+  for (const name of ["search_items", "recommend_meals"])
+    expect(calls.filter((n) => n === name)).toHaveLength(1);
   await expect(ui.getByLabel("Find a meal")).toHaveValue("tofu");
   await expect(ui.getByRole("region", { name: "Available meals" }).getByRole("button")).toHaveCount(
     1,
@@ -1616,10 +1652,7 @@ for (const many of [false, true]) {
     await page.setViewportSize({ width: 1000, height: 900 });
     await page.goto(
       fixtureUrl({
-        launch: {
-          name: "search_items",
-          arguments: { deliveryId: 1, query: many ? "curry" : "tofu" },
-        },
+        launch: { deliveryId: 1, query: many ? "curry" : "tofu" },
         sizing: "auto",
         searchResults: many ? "many" : "default",
       }),
@@ -1664,7 +1697,7 @@ for (const many of [false, true]) {
 test("size reporting does not loop when the host clamps its frame", async ({ page }) => {
   await page.goto(
     fixtureUrl({
-      launch: { name: "search_items", arguments: { deliveryId: 1, query: "tofu" } },
+      launch: { deliveryId: 1, query: "tofu" },
       sizing: "clamped",
     }),
   );
@@ -1798,6 +1831,7 @@ for (const scenario of ["replace", "add", "narrow"]) {
         ).calls.filter((call) => call.name === "set_meal"),
       );
       expect(writes).toHaveLength(2);
+      expect(writes.map((call) => call.arguments.mode)).toEqual(["add", "add"]);
       expect(writes[0]!.arguments).not.toHaveProperty("sourcePieceId");
     }
   });
@@ -1940,12 +1974,10 @@ test("reopening a meal reuses its cached options but starts a fresh unsaved draf
   expect(requests).toHaveLength(1);
 });
 
-test("editing a seeded server search switches to local filtering even for the same text", async ({
+test("editing a launch search switches to local filtering even for the same text", async ({
   page,
 }) => {
-  await page.goto(
-    fixtureUrl({ launch: { name: "search_items", arguments: { deliveryId: 1, query: "tofu" } } }),
-  );
+  await page.goto(fixtureUrl({ launch: { deliveryId: 1, query: "tofu" } }));
   const ui = page.frameLocator("iframe");
   await expect(ui.getByRole("button", { name: /View Another bowl/ })).toBeVisible();
   await ui.getByLabel("Find a meal").fill("");
@@ -2045,7 +2077,7 @@ for (const scenario of filterLaunches) {
   test(`model-driven inline filters: ${scenario.name}`, async ({ page }) => {
     await page.goto(
       fixtureUrl({
-        launch: { name: "open_forkable", arguments: { deliveryId: 1, filters: scenario.filters } },
+        launch: { deliveryId: 1, filters: scenario.filters },
         menus: "restaurants",
       }),
     );
@@ -2084,7 +2116,7 @@ test("model filters match manual controls and survive refresh without a search q
   } satisfies Partial<MenuFilters>;
   await page.goto(
     fixtureUrl({
-      launch: { name: "open_forkable", arguments: { deliveryId: 1, filters } },
+      launch: { deliveryId: 1, filters },
       menus: "restaurants",
       context: {},
     }),
@@ -2130,7 +2162,7 @@ test("model search and all filters can be combined and cleared", async ({ page }
   } satisfies Partial<MenuFilters>;
   await page.goto(
     fixtureUrl({
-      launch: { name: "open_forkable", arguments: { deliveryId: 1, query: "tofu", filters } },
+      launch: { deliveryId: 1, query: "tofu", filters },
       menus: "restaurants",
     }),
   );
@@ -2157,7 +2189,7 @@ for (const width of [375, 1000]) {
     await page.setViewportSize({ width, height: 900 });
     await page.goto(
       fixtureUrl({
-        launch: { name: "get_delivery_status", arguments: { deliveryId: 2 } },
+        launch: { deliveryId: 2 },
         deliveryScenario: "dates",
         tracking: true,
         context: {},
@@ -2199,7 +2231,7 @@ for (const width of [375, 1000]) {
         () =>
           (
             window as unknown as { calls: { name: string; arguments?: { itemId?: number } }[] }
-          ).calls.filter((call) => !(call.name === "get_menus" && call.arguments?.itemId != null))
+          ).calls.filter((call) => call.name === "get_menus" && call.arguments?.itemId == null)
             .length,
       );
     const before = await browserReads();
@@ -2215,38 +2247,33 @@ for (const width of [375, 1000]) {
   });
 }
 
-for (const launch of ["get_menus", "recommend_meals"] as const) {
-  test(`${launch} opens compact meals and retains recommendation limit on refresh`, async ({
-    page,
-  }) => {
-    await page.goto(
-      fixtureUrl({ launch: { name: launch, arguments: { deliveryId: 1, limit: 1 } } }),
+test("refresh keeps the recommendation limit and the recommended-only filter", async ({ page }) => {
+  await page.goto(
+    fixtureUrl({
+      launch: { deliveryId: 1, view: "meals", limit: 1, filters: { recommendedOnly: true } },
+    }),
+  );
+  const ui = page.frameLocator("iframe");
+  const cards = ui.getByRole("region", { name: "Available meals" }).getByRole("button");
+  const limits = () =>
+    page.evaluate(() =>
+      (window as unknown as { calls: { name: string; arguments: { limit?: number } }[] }).calls
+        .filter((call) => call.name === "recommend_meals")
+        .map((call) => call.arguments.limit),
     );
-    const ui = page.frameLocator("iframe");
-    const recommended = launch === "recommend_meals";
-    await expect(
-      ui.getByRole("heading", { name: recommended ? "Recommended meals" : "Meals", exact: true }),
-    ).toBeVisible();
-    const cards = ui.getByRole("region", { name: "Available meals" }).getByRole("button");
-    await expect(cards).toHaveCount(recommended ? 1 : 2);
-    await expect(ui.getByRole("region", { name: "Selected meals" })).toHaveCount(0);
-    await expect(ui.getByRole("group", { name: "Delivery dates" })).toHaveCount(0);
-    await ui.getByRole("button", { name: "Refresh", exact: true }).click();
-    await expect(cards).toHaveCount(recommended ? 1 : 2);
-    if (recommended) {
-      const calls = await page.evaluate(() =>
-        (
-          window as unknown as { calls: { name: string; arguments: { limit?: number } }[] }
-        ).calls.filter((call) => call.name === "recommend_meals"),
-      );
-      expect(calls.every((call) => call.arguments.limit === 1)).toBe(true);
-    }
-  });
-}
+  await expect(cards).toHaveCount(1);
+  await ui.getByRole("button", { name: "Refresh", exact: true }).click();
+  await expect.poll(limits).toEqual([1, 1]);
+  await expect(cards).toHaveCount(1);
+  await ui.getByRole("button", { name: /^Filters/ }).click();
+  await ui.getByLabel("Recommended only").uncheck();
+  await expect(cards).toHaveCount(2);
+  expect(await limits()).toEqual([1, 1]);
+});
 
 for (const view of ["browse", "delivery", "meals"] as const) {
   test(`model can explicitly choose the ${view} presentation`, async ({ page }) => {
-    await page.goto(fixtureUrl({ launch: { name: "open_forkable", arguments: { view } } }));
+    await page.goto(fixtureUrl({ launch: { view } }));
     const ui = page.frameLocator("iframe");
     await expect(ui.getByRole("button", { name: "Refresh", exact: true })).toBeEnabled();
     await expect(ui.getByRole("region", { name: "Selected meals" })).toHaveCount(
@@ -2266,7 +2293,7 @@ test("sidebar fullscreen keeps the full browser and inline return preserves deli
 }) => {
   await page.goto(
     fixtureUrl({
-      launch: { name: "get_delivery_status", arguments: { deliveryId: 2 } },
+      launch: { deliveryId: 2 },
       deliveryScenario: "dates",
       displayMode: "fullscreen",
     }),
@@ -2299,7 +2326,7 @@ for (const appearance of ["claude", "cursor", "chatgpt"] as const) {
         fixtureUrl({
           appearance,
           initialFrameHeight: 1000,
-          launch: { name: "open_forkable", arguments: { view: "meals" } },
+          launch: { view: "meals" },
         }),
       );
       const ui = page.frameLocator("iframe");
@@ -2517,4 +2544,67 @@ test("a failed meal read keeps its preview and retries only when requested", asy
   await expect(dialog.getByLabel("Kimchi")).toBeVisible();
   expect(await count()).toBe(2);
   await expect(dialog.getByRole("alert")).toHaveCount(0);
+});
+
+for (const scenario of ["menus", "reordered"] as const)
+  test(`post-write feedback stays on the edited day after ${scenario}`, async ({ page }) => {
+    await page.goto(
+      fixtureUrl(
+        scenario === "menus" ? { refreshFailure: "menus" } : { deliveryScenario: "reordered" },
+      ),
+    );
+    const ui = page.frameLocator("iframe");
+    await ui.getByRole("button", { name: /View Spicy tofu/ }).click();
+    await ui.getByLabel("Meal to replace").selectOption("b");
+    await ui.getByLabel("Kimchi").check();
+    await page.evaluate(() =>
+      (window as unknown as { armRefreshFailure: () => void }).armRefreshFailure(),
+    );
+    await ui.getByRole("button", { name: "Replace meal" }).click();
+    if (scenario === "reordered") {
+      await expect(
+        ui.getByRole("group", { name: "Delivery dates" }).getByRole("button"),
+      ).toHaveCount(2);
+      await expect(ui.getByRole("button", { name: /Mon, Oct 5/ })).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
+    } else await expect(ui.getByRole("alert")).toContainText("Temporary search refresh failure");
+    await expect(ui.getByText(/Change sent/)).toBeVisible();
+  });
+
+test("a slow menu does not publish empty launch search results", async ({ page }) => {
+  await page.goto(
+    fixtureUrl({
+      launch: { query: "tofu" },
+      context: {},
+      menuRead: { deliveryId: 1, response: "held" },
+    }),
+  );
+  const ui = page.frameLocator("iframe");
+  await expect(ui.getByRole("status", { name: "Loading meals" })).toBeVisible();
+  const counts = () =>
+    page.evaluate(() =>
+      (
+        window as unknown as {
+          contextUpdates: { structuredContent: { totalMatchingMeals: number } }[];
+        }
+      ).contextUpdates.map((c) => c.structuredContent.totalMatchingMeals),
+    );
+  await page.waitForTimeout(250);
+  expect(await counts()).toEqual([]);
+  await page.evaluate(() => (window as unknown as { releaseMenus: () => void }).releaseMenus());
+  await expect.poll(counts).toEqual([1]);
+});
+
+test("typing filters locally and submitting uses Forkable search", async ({ page }) => {
+  await page.goto(fixtureUrl());
+  const ui = page.frameLocator("iframe");
+  const search = ui.getByRole("searchbox");
+  const results = ui.getByRole("region", { name: "Available meals" });
+  await search.fill("tofu");
+  await expect(results.getByRole("button", { name: /Spicy tofu/ })).toBeVisible();
+  await search.press("Enter");
+  await expect(results.getByRole("button", { name: /Another bowl/ })).toBeVisible();
+  await expect(results.getByRole("button", { name: /Spicy tofu/ })).toHaveCount(0);
 });

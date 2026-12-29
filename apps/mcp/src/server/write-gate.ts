@@ -3,7 +3,7 @@ import type { WriteResult } from "@forkable-mcp/shared/contracts/writes.ts";
 import { createHash, randomBytes } from "node:crypto";
 import type { CallToolResult } from "@modelcontextprotocol/server";
 import { baseCodes, MutationError, MutationOutcomeUnknownError } from "@/server/net/errors.ts";
-import { type Guard } from "@/server/order/guards.ts";
+import { blockers, type Guard } from "@/server/order/guards.ts";
 
 export interface ExecutableWritePlan {
   op: string;
@@ -16,6 +16,8 @@ export interface ExecutableWritePlan {
 
 export interface WritePlan extends ExecutableWritePlan {
   guards?: Guard[];
+  /** Per-meal preview price. Null when unavailable, absent for non-meal writes. */
+  totalCents?: number | null;
 }
 
 export interface WriteActor {
@@ -90,10 +92,6 @@ export function hashWriteArgs(
     .digest("base64url");
 }
 
-function blockers(guards: Guard[] | undefined): Guard[] {
-  return (guards ?? []).filter((guard) => guard.level === "block");
-}
-
 function warnings(guards: Guard[] | undefined): Guard[] {
   return (guards ?? []).filter((guard) => guard.level === "warn");
 }
@@ -105,8 +103,7 @@ function withoutOperation(message: string, operation: string): string {
   return clean.startsWith(unknown) ? clean.slice(unknown.length) : clean;
 }
 
-const blockedResult = (plan: WritePlan, note?: string): WriteGateResult => {
-  const blocking = blockers(plan.guards);
+const blockedResult = (plan: WritePlan, blocking: Guard[], note?: string): WriteGateResult => {
   return {
     isError: true,
     content: text(
@@ -189,7 +186,8 @@ export function createWriteGate(options: WriteGateOptions = {}): WriteGate {
       plan: WritePlan,
       confirmationError?: { reason: TakeFailure; message: string },
     ): Promise<WriteGateResult> => {
-      if (blockers(plan.guards).length) return blockedResult(plan, confirmationError?.message);
+      const blocking = blockers(plan.guards ?? []);
+      if (blocking.length) return blockedResult(plan, blocking, confirmationError?.message);
 
       const actor = await ctx.resolveActor();
       const binding = { actor, tool: call.tool, argsHash: call.argsHash };
@@ -211,6 +209,7 @@ export function createWriteGate(options: WriteGateOptions = {}): WriteGate {
         content: text(lines.join("\n")),
         structuredContent: {
           mode: "preview",
+          ...(plan.totalCents !== undefined ? { totalCents: plan.totalCents } : {}),
           summary: plan.summary,
           deliveryIds: plan.deliveryIds,
           warnings: advisory.map((guard) => ({ code: guard.code, message: guard.message })),

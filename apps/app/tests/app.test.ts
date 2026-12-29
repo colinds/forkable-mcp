@@ -2,7 +2,7 @@ import { menuFiltersSchema } from "@forkable-mcp/shared/contracts/menu-filters.t
 import { selectedMealTotal } from "@forkable-mcp/shared/meal-options.ts";
 import { createMealReference } from "@forkable-mcp/shared/meal-reference.ts";
 import { createDraftWriter, mealDraft, supportsEditableDrafts } from "@/app/lib/chat-draft.ts";
-import { initialRange, initialLaunch } from "@/app/lib/initial-view.ts";
+import { initialLaunch } from "@/app/lib/initial-view.ts";
 import { openBrowserInputSchema } from "@forkable-mcp/shared/contracts/browser.ts";
 import { browserContext, createContextUpdater } from "@/app/lib/model-context.ts";
 import {
@@ -65,9 +65,11 @@ describe("meal browser", () => {
       sourcePieceId: "b",
       modifiers: [{ modifier: 4, options: [5] }],
     });
-    expect(selectionArgs({ ...delivery, meals: [] }, detail, "", { 4: [5] })).not.toHaveProperty(
-      "sourcePieceId",
-    );
+    const empty = { ...delivery, meals: [] };
+    const add = selectionArgs(empty, detail, "", { 4: [5] });
+    expect(add.mode).toBe("add");
+    expect(add).not.toHaveProperty("sourcePieceId");
+    expect(() => selectionArgs(empty, detail, "b", { 4: [5] })).toThrow("meal to replace");
   });
   test("only permits the verified photo origin", () => {
     expect(imageUrl("https://cdn.filestackcontent.com/meal")).toBeTruthy();
@@ -243,34 +245,6 @@ test("restaurant grouping keeps identities and sorts within groups rather than m
     ["Kitchen A", [3, 1]],
     ["Kitchen B", [2]],
   ]);
-});
-
-const statusLaunchSeed = (date: string) => ({
-  input: {},
-  result: {
-    structuredContent: {
-      status: {
-        deliveryId: 1,
-        date,
-        fulfillment: null,
-        delayed: false,
-        deliveryWindow: null,
-        timezone: null,
-        meals: [],
-        orders: [],
-        billing: { reportedDueCents: null },
-      },
-    },
-  },
-});
-
-test("status launches bound historical dates but keep the upcoming date strip", () => {
-  expect(initialRange(statusLaunchSeed("2026-10-14"), "2026-10-12")).toEqual({});
-  expect(initialRange(statusLaunchSeed("2026-10-12"), "2026-10-12")).toEqual({});
-  expect(initialRange(statusLaunchSeed("2020-01-02"), "2026-10-12")).toEqual({
-    from: "2020-01-02",
-    to: "2020-01-02",
-  });
 });
 
 test("exact meal launches require the delivery and both item identifiers", () => {
@@ -590,32 +564,10 @@ test("inline results sort globally while the full browser keeps restaurant group
   expect(results.ordered.map((row) => row.item.price)).toEqual([10, 20, 30]);
 });
 
-const result = (structuredContent: Record<string, unknown>, input = {}) => ({
-  input,
-  result: { structuredContent },
-});
-
-test("launch intent selects a presentation independently of host display mode", () => {
-  expect(initialLaunch(result({})).view).toBe("browse");
-  expect(initialLaunch(result({}, { deliveryId: 1 })).view).toBe("delivery");
-  expect(
-    initialLaunch(result({ deliveries: [delivery, { ...delivery, deliveryId: 2 }] })),
-  ).toMatchObject({ view: "delivery", showDates: true });
-  expect(initialLaunch(statusLaunchSeed("2026-10-19"))).toMatchObject({
-    view: "delivery",
-    showDates: false,
-  });
-  expect(initialLaunch(result({ menus: [] })).view).toBe("meals");
-  expect(initialLaunch(result({ items: [] })).view).toBe("meals");
-  expect(initialLaunch(result({ item: detail })).view).toBe("meals");
-  expect(initialLaunch(result({}, { query: "curry" })).view).toBe("meals");
-  expect(initialLaunch(result({}, { view: "meals" })).view).toBe("meals");
-  expect(initialLaunch(result({ menus: [] }, { view: "browse" })).view).toBe("browse");
-  expect(initialLaunch(result({ recommendations: [] }, { limit: 3 }))).toMatchObject({
-    view: "meals",
-    limit: 3,
-    filters: { ...defaultFilters, recommendedOnly: true },
-  });
+test("an explicit browse launch overrides the focused delivery default", () => {
+  const input = { deliveryId: delivery.deliveryId };
+  expect(initialLaunch({ input }).view).toBe("delivery");
+  expect(initialLaunch({ input: { ...input, view: "browse" } }).view).toBe("browse");
 });
 
 test("delivery context does not claim that hidden menus are visible", () => {

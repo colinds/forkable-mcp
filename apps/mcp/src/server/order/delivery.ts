@@ -1,6 +1,6 @@
 import { type Delivery as PublicDelivery } from "@forkable-mcp/shared/contracts/meals.ts";
-import { allPieces, ownPieces } from "@/server/order/guards.ts";
-import { deliveryStatus, ratingDetails } from "@/server/order/status.ts";
+import { ownedOrders } from "@/server/order/guards.ts";
+import { dollarsToCents, summarizeFulfillment, ratingDetails } from "@/server/order/status.ts";
 import {
   cancellationPending,
   formatMoney,
@@ -13,24 +13,18 @@ import {
 } from "@/server/order/format.ts";
 import { type Delivery } from "@/server/order/types.ts";
 
-function fulfillmentSummary(d: Delivery, userId?: number) {
-  const status = deliveryStatus(d, userId);
-  const tracked =
-    status.orders.find((order) => order.fulfillment === "delayed" && order.trackingUrl) ??
-    status.orders.find((order) => order.trackingUrl);
-  const completed = status.orders
-    .filter((order) => order.dropoffCompletedAt)
-    .toSorted((a, b) => Date.parse(b.dropoffCompletedAt!) - Date.parse(a.dropoffCompletedAt!))[0];
-  return { status, tracked, completed };
-}
-
 /** Fulfillment summary for the list line. */
-function arrivalNote(d: Delivery, userId?: number): string {
-  const { status, tracked, completed } = fulfillmentSummary(d, userId);
-  const iana = d.club?.market?.timezone;
-  if (status.delayed)
-    return `\n    ⚠ DELAYED${tracked?.trackingUrl ? ` — track: ${tracked.trackingUrl}` : ""}`;
+function arrivalNote(
+  d: Delivery,
+  status: ReturnType<typeof summarizeFulfillment>,
+  trackingUrl: string | null,
+): string {
+  if (status.delayed) return `\n    ⚠ DELAYED${trackingUrl ? ` — track: ${trackingUrl}` : ""}`;
   if (status.fulfillment === "delivered") {
+    const iana = d.club?.market?.timezone;
+    const completed = status.orders
+      .filter((order) => order.dropoffCompletedAt)
+      .toSorted((a, b) => Date.parse(b.dropoffCompletedAt!) - Date.parse(a.dropoffCompletedAt!))[0];
     const at =
       (iana
         ? formatInstantIn(
@@ -61,9 +55,18 @@ function deliveryTag(d: Delivery): string {
   return bits.length ? `  ${bits.join(" · ")}` : "";
 }
 
-export function fmtDelivery(d: Delivery, inFlight?: Set<number>, userId?: number): string {
-  const own = ownPieces(d, userId);
-  const others = allPieces(d).length - own.length;
+/** Project the same owned orders into both list representations. */
+export function deliveryListEntry(d: Delivery, inFlight?: Set<number>, userId?: number) {
+  const orders = ownedOrders(d, userId);
+  const own = orders.flatMap(({ pieces }) => pieces);
+  const summary = summarizeFulfillment(d, orders);
+  const trackingUrl =
+    summary.orders.find((order) => order.fulfillment === "delayed" && order.trackingUrl)
+      ?.trackingUrl ??
+    summary.orders.find((order) => order.trackingUrl)?.trackingUrl ??
+    null;
+  const others =
+    (d.orders ?? []).reduce((count, order) => count + (order.pieces?.length ?? 0), 0) - own.length;
   // Group and state attach to each piece.
   const picked = own.length
     ? own
@@ -78,33 +81,22 @@ export function fmtDelivery(d: Delivery, inFlight?: Set<number>, userId?: number
   if (inFlight?.has(d.id) && !d.simpleState) status = `${status} · in flight`;
   const due = d.userReceipt?.due;
   const reportedDue = typeof due === "number" ? `  reported due ${formatMoney(due)}` : "";
-  return (
+  const text =
     `#${d.id}  ${formatDay(d.forDeliveryAt)}${deliveryTag(d)}  [${status}]${reportedDue}\n` +
-    `    ${picked}${alsoHere}${arrivalNote(d, userId)}\n`
-  );
-}
-
-/** The fields needed to identify a delivery and act on the effective user's meals. */
-export function compactDelivery(
-  d: Delivery,
-  inFlight?: Set<number>,
-  userId?: number,
-): PublicDelivery {
-  const pieces = ownPieces(d, userId);
-  const { status: fulfillment, tracked } = fulfillmentSummary(d, userId);
-  return {
+    `    ${picked}${alsoHere}${arrivalNote(d, summary, trackingUrl)}\n`;
+  const delivery: PublicDelivery = {
     deliveryId: d.id,
     date: formatDate(d.forDeliveryAt),
     service: windowName(d) || null,
     club: d.club?.name ?? null,
     status: d.userConfirmed ? "confirmed" : (d.state ?? null),
-    fulfillment: fulfillment.fulfillment ?? (inFlight?.has(d.id) ? "in flight" : null),
-    needsOrder: pieces.length === 0,
-    delayed: fulfillment.delayed,
-    trackingUrl: tracked?.trackingUrl ?? null,
+    fulfillment: summary.fulfillment ?? (inFlight?.has(d.id) ? "in flight" : null),
+    needsOrder: own.length === 0,
+    delayed: summary.delayed,
+    trackingUrl,
     deliveryWindow: d.deliveryWindow ?? null,
-    reportedDueCents: fulfillment.billing.reportedDueCents,
-    meals: pieces.map((p) => {
+    reportedDueCents: dollarsToCents(due),
+    meals: own.map((p) => {
       const meal: PublicDelivery["meals"][number] = {
         pieceId: p.id,
         itemId: p.itemId,
@@ -120,4 +112,5 @@ export function compactDelivery(
       return meal;
     }),
   };
+  return { text, delivery };
 }

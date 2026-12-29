@@ -120,17 +120,7 @@ bridge.onrequestdisplaymode = async ({ mode }) => {
 };
 bridge.oninitialized = async () => {
   Object.assign(window, { appVersion: bridge.getAppVersion()?.version });
-  let input: Record<string, unknown> = {};
-  let result: Awaited<ReturnType<typeof respond>> = { content: [], structuredContent: {} };
-  if (config.launch) {
-    const request = config.launch;
-    input = request.arguments;
-    if (request.name !== "open_forkable") result = await respond(request);
-  } else if (config.deliveryScenario === "historical") {
-    input = { deliveryId: 1 };
-    result = await respond({ name: "get_delivery_status", arguments: input });
-  }
-  await bridge.sendToolInput({ arguments: input });
+  await bridge.sendToolInput({ arguments: config.launch ?? {} });
   if (config.launchResponse === "cancelled") {
     await bridge.sendToolCancelled({ reason: "User cancelled" });
     return;
@@ -146,7 +136,7 @@ bridge.oninitialized = async () => {
     }, 3000);
     return;
   }
-  await bridge.sendToolResult(result);
+  await bridge.sendToolResult({ content: [], structuredContent: {} });
 };
 await bridge.connect(new PostMessageTransport(frame.contentWindow!, frame.contentWindow!));
 document

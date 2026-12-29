@@ -1,21 +1,21 @@
 import { todayLocal, addDaysLocal } from "@forkable-mcp/shared/dates.ts";
 import type { ForkableClient } from "@/server/net/client.ts";
 import { buildQuery } from "@/server/net/gql.ts";
-import { type Delivery, type Menu } from "@/server/order/types.ts";
+import { type Delivery, type Menu, type MenuSummary } from "@/server/order/types.ts";
 
 const RATING_SEL = "id level reasons comment forGuest allowRatingFollowUps attachment";
 
 const DELIVERY_CORE =
   "id state simpleState forDeliveryAt userConfirmed copayAmount availableMenuIds " +
   "allowanceType weeklyAllowance weeklyAllowanceAvailable forBuffet afternoon " +
-  "deliveryWindow serviceWindow { baseTime name } club { id name isDemo market { timezone } }";
+  "deliveryWindow serviceWindow { baseTime name } club { id name market { timezone } }";
 
 const PIECE_CORE =
   "id itemId menuId userId name price instructions group isConfirmed isLateSwappable isRemoval requestStatus isLateOrder " +
   `userRating { ${RATING_SEL} }`;
 
 const ORDER_CORE =
-  "id state isOverVenueCapacity menu { name } venue { id name displayName } " +
+  "id state menu { name } venue { name displayName } " +
   "dropoffCompletedAt etaStatus { start end status shortTz trackingUrl }";
 
 export const DELIVERY_SEL =
@@ -28,9 +28,17 @@ export const DELIVERY_DETAIL_SEL =
   `pieces { ${PIECE_CORE} nonHiddenAttributes { label value } } } ` +
   "userReceipt { due clubCopay }";
 
+// Menu reads need capacity signals, but never the delivery roster, receipts or ratings.
+const MENU_DELIVERY_SEL =
+  "id availableMenuIds forDeliveryAt afternoon club { id isDemo } orders { id isOverVenueCapacity venue { id } }";
+
+const MENU_SUMMARY_SEL =
+  "id name displayName venue { id capacity } sections { items { " +
+  "id menuId name description price imageUrl dietLevel ingredientTags modifiers { id } } }";
+
 const MENU_SEL =
-  "id name displayName disableSpecialInstructions venue { id capacity } " +
-  "sections { items { id menuId name description price imageUrl dietLevel ingredientTags modifierIds " +
+  "id name displayName disableSpecialInstructions " +
+  "sections { items { id menuId name description price imageUrl modifierIds " +
   "modifiers { id name display optionSetId min max required hidden options { id name price } } } } " +
   "optionSets { id price }";
 
@@ -80,9 +88,21 @@ export async function loadDeliveries(
 
 export const findDelivery = (ds: Delivery[], id: number) => ds.find((d) => d.id === id);
 
-export async function loadMenus(client: ForkableClient, d: Delivery): Promise<Menu[]> {
-  if (!d.availableMenuIds?.length) return [];
-  return loadMenusByIds(client, d, d.availableMenuIds);
+export async function loadMenuDelivery(client: ForkableClient, deliveryId: number) {
+  const { deliveries, userId } = await loadDeliveries(client, undefined, MENU_DELIVERY_SEL);
+  return { delivery: findDelivery(deliveries, deliveryId), userId };
+}
+
+export async function loadMenuSummaries(
+  client: ForkableClient,
+  d: Delivery,
+): Promise<MenuSummary[]> {
+  const ids = d.availableMenuIds;
+  if (!ids?.length) return [];
+  return (
+    (await client.query<MenuSummary[]>("menus", { ids, clubId: d.club?.id }, MENU_SUMMARY_SEL)) ??
+    []
+  );
 }
 
 export async function loadMenusByIds(

@@ -30,6 +30,26 @@ export function restaurantMenus(menus: Menu[]): Menu[] {
     if (!unique.has(restaurantKey(menu.name))) unique.set(restaurantKey(menu.name), menu);
   return [...unique.values()];
 }
+// TanStack replaces changed arrays. Let each index expire with its menu data.
+const indexes = new WeakMap<Menu[], ReturnType<typeof indexMeals>>();
+
+function indexMeals(menus: Menu[], recommendations: Recommendation[]) {
+  const ranks = new Map(recommendations.map((r) => [itemKey(r.menuId, r.itemId), r.rank]));
+  const rows = menus.flatMap((menu) =>
+    menu.items.map((item) => {
+      const key = itemKey(menu.menuId, item.itemId);
+      return {
+        key,
+        menu,
+        item,
+        rank: ranks.get(key),
+        text: normalize(`${menu.name} ${item.name} ${item.description ?? ""} ${item.diet ?? ""}`),
+      };
+    }),
+  );
+  return { recommendations, rows };
+}
+
 export function visibleMeals(
   menus: Menu[],
   recommendations: Recommendation[],
@@ -37,36 +57,26 @@ export function visibleMeals(
   filters: MenuFilters,
   searchMatches?: SearchMatch[],
 ) {
+  let index = indexes.get(menus);
+  if (index?.recommendations !== recommendations) {
+    index = indexMeals(menus, recommendations);
+    indexes.set(menus, index);
+  }
   const restaurant = menus.find((menu) => menu.menuId === filters.restaurantId);
   const sourceOrder =
-    searchMatches == null
-      ? undefined
-      : new Map(searchMatches.map((item, index) => [itemKey(item.menuId, item.itemId), index]));
-  const ranks = new Map(recommendations.map((r) => [itemKey(r.menuId, r.itemId), r.rank]));
-  const terms = normalize(query).trim().split(/\s+/).filter(Boolean);
-  return menus
-    .flatMap((menu) =>
-      menu.items.map((item) => ({
-        menu,
-        item,
-        rank: ranks.get(itemKey(menu.menuId, item.itemId)),
-      })),
-    )
-    .filter(({ menu, item, rank }) => {
-      const matchesFilters =
+    searchMatches &&
+    new Map(searchMatches.map((item, position) => [itemKey(item.menuId, item.itemId), position]));
+  const terms = normalize(query).split(/\s+/).filter(Boolean);
+  return index.rows
+    .filter(
+      ({ key, menu, item, rank, text }) =>
         (filters.restaurantId == null ||
           (restaurant != null && restaurantKey(menu.name) === restaurantKey(restaurant.name))) &&
         (!filters.diet || item.diet === filters.diet) &&
         (filters.maxPrice == null || (item.price != null && item.price <= filters.maxPrice)) &&
-        (!filters.recommendedOnly || rank != null);
-      if (!matchesFilters) return false;
-      if (sourceOrder) return sourceOrder.has(itemKey(menu.menuId, item.itemId));
-      if (!terms.length) return true;
-      const text = normalize(
-        `${menu.name} ${item.name} ${item.description ?? ""} ${item.diet ?? ""}`,
-      );
-      return terms.every((term) => text.includes(term));
-    })
+        (!filters.recommendedOnly || rank != null) &&
+        (sourceOrder ? sourceOrder.has(key) : terms.every((term) => text.includes(term))),
+    )
     .toSorted((a, b) => {
       if (filters.sort !== "recommended") {
         if (a.item.price == null) return b.item.price == null ? 0 : 1;
@@ -75,11 +85,7 @@ export function visibleMeals(
           ? a.item.price - b.item.price
           : b.item.price - a.item.price;
       }
-      if (sourceOrder)
-        return (
-          sourceOrder.get(itemKey(a.menu.menuId, a.item.itemId))! -
-          sourceOrder.get(itemKey(b.menu.menuId, b.item.itemId))!
-        );
+      if (sourceOrder) return sourceOrder.get(a.key)! - sourceOrder.get(b.key)!;
       return (a.rank ?? Infinity) - (b.rank ?? Infinity) || a.item.name.localeCompare(b.item.name);
     });
 }
@@ -111,7 +117,7 @@ export function menuView({
   layout?: "results" | "restaurants";
 }) {
   const items = visibleMeals(menus, recommendations, query, filters, searchMatches);
-  const restaurants = restaurantGroups(menus, items);
+  const restaurants = layout === "results" && query.trim() ? [] : restaurantGroups(menus, items);
   return {
     items,
     restaurants,

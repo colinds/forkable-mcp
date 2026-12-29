@@ -4,6 +4,7 @@ import {
   ENDPOINT,
   PUBLIC_ENDPOINT,
   forkableHeaders,
+  requestSignal,
   type FetchImpl,
 } from "@/server/net/endpoints.ts";
 import { fetchCsrf, type Me } from "@/server/net/client.ts";
@@ -25,6 +26,7 @@ async function assertPasswordLoginAllowed(email: string, fetchImpl: FetchImpl): 
   let identities: { integration?: { allowSsoPasswordLogin?: boolean } }[];
   try {
     const res = await fetchImpl(PUBLIC_ENDPOINT, {
+      signal: requestSignal(),
       method: "POST",
       headers: forkableHeaders(""),
       body: JSON.stringify({ query }),
@@ -63,6 +65,7 @@ export async function loginWithPassword(
   const query = buildMutation("createSession", CREATE_SESSION_SELECTION);
   const post = (endpoint: string) =>
     fetchImpl(endpoint, {
+      signal: requestSignal(),
       method: "POST",
       headers: forkableHeaders(cookie, csrf),
       body: JSON.stringify({ query, variables: { input: vars } }),

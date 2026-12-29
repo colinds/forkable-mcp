@@ -1,5 +1,5 @@
 import {
-  createElicitInput,
+  createElicitInputLegacy,
   createOpenAIFormContentSchema,
   OpenAIFormResultSchema,
   requestFormInput,
@@ -47,7 +47,7 @@ export async function requestMealForm(
   if (!transport) return undefined;
   if (transport === "mrtr") return requestFormInput(context, { ...params, key, requestState });
   if (transport === "elicitation")
-    return createElicitInput(server)(context, params, { timeout: 300000 });
+    return createElicitInputLegacy(server)(context, params, { timeout: 300000 });
 
   const { requestedSchema } = params;
 

@@ -1,6 +1,6 @@
 // Authenticated GraphQL client with operation-aware retry and cookie rotation.
 
-import { ENDPOINT, CSRF_URL, forkableHeaders, type FetchImpl } from "./endpoints.ts";
+import { ENDPOINT, CSRF_URL, forkableHeaders, requestSignal, type FetchImpl } from "./endpoints.ts";
 import {
   ReauthRequiredError,
   MutationError,
@@ -23,8 +23,10 @@ import { setTimeout as delay } from "node:timers/promises";
 export async function fetchCsrf(
   cookie: string,
   fetchImpl: FetchImpl = fetch,
+  timeoutMs?: number,
 ): Promise<{ token: string; setCookies: string[] }> {
   const res = await fetchImpl(CSRF_URL, {
+    signal: requestSignal(timeoutMs),
     headers: { accept: "application/json", cookie, "forkable-referrer": "mc" },
   });
   const setCookies = res.headers.getSetCookie?.() ?? [];
@@ -47,6 +49,7 @@ export async function verifyMe(
   fetchImpl: FetchImpl = fetch,
 ): Promise<{ me: Me; setCookies: string[] }> {
   const res = await fetchImpl(ENDPOINT, {
+    signal: requestSignal(),
     method: "POST",
     headers: forkableHeaders(cookie, csrf),
     body: JSON.stringify({ query: "{ me { id email fullName } }" }),
@@ -71,6 +74,7 @@ export interface ClientOptions {
   delegation?: "auto" | "off";
   fetchImpl?: FetchImpl;
   timeoutMs?: number;
+  shareReads?: boolean;
 }
 
 type Operation = "query" | "mutation";
@@ -135,13 +139,18 @@ function mutationRejection(
 }
 
 export class ForkableClient {
+  private static readonly pending = new Map<
+    string,
+    { client: ForkableClient; request: Promise<GqlResponse<unknown>> }
+  >();
+  private readonly shareReads: boolean;
   private cookie: string;
   private csrf?: string;
   private readonly delegationSessionId: string | null;
   private readonly onSessionChange?: (p: Partial<SessionRecord>) => Promise<unknown>;
   private readonly delegationMode: "auto" | "off";
   private readonly fetchImpl: FetchImpl;
-  private readonly timeoutMs: number;
+  private readonly timeoutMs?: number;
 
   constructor(opts: ClientOptions) {
     this.cookie = opts.session.cookie;
@@ -150,7 +159,8 @@ export class ForkableClient {
     this.onSessionChange = opts.onSessionChange;
     this.delegationMode = opts.delegation ?? "auto";
     this.fetchImpl = opts.fetchImpl ?? fetch;
-    this.timeoutMs = opts.timeoutMs ?? 20_000;
+    this.timeoutMs = opts.timeoutMs;
+    this.shareReads = opts.shareReads ?? false;
   }
 
   /** Build a client from the on-disk session (throws ReauthRequiredError if none). */
@@ -186,7 +196,7 @@ export class ForkableClient {
   }
 
   private async mintCsrf(): Promise<void> {
-    const { token, setCookies } = await fetchCsrf(this.cookie, this.fetchImpl);
+    const { token, setCookies } = await fetchCsrf(this.cookie, this.fetchImpl, this.timeoutMs);
     await this.persist({ setCookies, csrf: token });
   }
 
@@ -206,7 +216,7 @@ export class ForkableClient {
         redirect: options.operation === "mutation" ? "manual" : "follow",
         headers,
         body: JSON.stringify({ query, variables: variables ?? {} }),
-        signal: AbortSignal.timeout(this.timeoutMs),
+        signal: requestSignal(this.timeoutMs),
       });
     } catch (cause) {
       if (options.operation === "mutation") {
@@ -279,45 +289,23 @@ export class ForkableClient {
     }
 
     let parsed: unknown;
+    let parseFailure: unknown;
     try {
       parsed = await res.json();
     } catch (cause) {
-      if (
-        options.operation === "mutation" &&
-        res.status >= 400 &&
-        res.status < 500 &&
-        res.status !== 408
-      ) {
-        throw mutationRejection(options.operationName, res.status);
-      }
-      if (options.operation === "mutation") {
-        throw outcomeUnknown(
-          options.operationName,
-          "Forkable returned malformed JSON",
-          res.status,
-          cause,
-        );
-      }
-      throw new Error("Forkable returned malformed JSON", { cause });
+      parseFailure = cause;
     }
 
     if (!isRecord(parsed)) {
-      if (
-        options.operation === "mutation" &&
-        res.status >= 400 &&
-        res.status < 500 &&
-        res.status !== 408
-      ) {
-        throw mutationRejection(options.operationName, res.status);
-      }
+      const message = parseFailure
+        ? "Forkable returned malformed JSON"
+        : "Forkable returned a malformed GraphQL envelope";
       if (options.operation === "mutation") {
-        throw outcomeUnknown(
-          options.operationName,
-          "Forkable returned a malformed GraphQL envelope",
-          res.status,
-        );
+        // Ambiguous statuses (including 408) have already been handled above.
+        if (res.status >= 400) throw mutationRejection(options.operationName, res.status);
+        throw outcomeUnknown(options.operationName, message, res.status, parseFailure);
       }
-      throw new Error("Forkable returned a malformed GraphQL envelope");
+      throw new Error(message, { cause: parseFailure });
     }
 
     const body = parsed as GqlResponse<T>;
@@ -364,9 +352,37 @@ export class ForkableClient {
     return body;
   }
 
+  /** Only concurrent browser reads can join. Planning and actor verification always read afresh. */
+  private async read(query: string, variables?: Record<string, unknown>) {
+    const send = () => this.sendGraphql(query, variables, requestOptions("query"));
+    if (!this.shareReads) return send();
+
+    const { cookie, csrf } = this;
+    const key = JSON.stringify([cookie, csrf, this.delegation, query, variables]);
+    const pending = ForkableClient.pending;
+    const existing = pending.get(key);
+    if (existing) {
+      const result = await existing.request;
+      // The sender persisted rotations once. Use them for dependent reads unless we rotated too.
+      if (this.cookie === cookie && this.csrf === csrf) {
+        this.cookie = existing.client.cookie;
+        this.csrf = existing.client.csrf;
+      }
+      return result;
+    }
+
+    const request = send();
+    pending.set(key, { client: this, request });
+    try {
+      return await request;
+    } finally {
+      if (pending.get(key)?.request === request) pending.delete(key);
+    }
+  }
+
   /** Run a query document, throwing on GraphQL errors; returns `data`. */
   async gql<T = unknown>(query: string, variables?: Record<string, unknown>): Promise<T> {
-    const r = await this.sendGraphql<T>(query, variables, requestOptions("query"));
+    const r = await this.read(query, variables);
     if (r.errors?.length) throw new QueryError(r.errors);
     return (r.data ?? null) as T;
   }
@@ -394,11 +410,13 @@ export class ForkableClient {
     input: Record<string, unknown>,
   ): Promise<T> {
     const doc = buildMutation(name, selection);
+    // Reconciliation must never join a read started before or during a write.
+    ForkableClient.pending.clear();
     const body = await this.sendGraphql<Record<string, unknown>>(
       doc,
       { input },
       requestOptions("mutation", name),
-    );
+    ).finally(() => ForkableClient.pending.clear());
     const data = body.data;
     const payload = isRecord(data) ? data[name] : undefined;
     if (!isRecord(payload)) {
@@ -407,7 +425,6 @@ export class ForkableClient {
 
     const payloadErrors = payload.errors;
     if (
-      payloadErrors !== undefined &&
       payloadErrors !== null &&
       (!Array.isArray(payloadErrors) || !payloadErrors.every((error) => typeof error === "string"))
     ) {

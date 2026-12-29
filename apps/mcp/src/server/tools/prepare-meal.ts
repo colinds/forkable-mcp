@@ -17,7 +17,7 @@ import {
 } from "@forkable-mcp/shared/contracts/preparation.ts";
 import { mealForm, mealFormChoices } from "../forms/meal.ts";
 import { loadDeliveries, findDelivery, loadMenusByIds } from "../order/data.ts";
-import { compactItemDetail, itemDetail, resolveExactItem, fmtItemDetail } from "../order/menu.ts";
+import { itemDetail, resolveExactItem, fmtItemDetail } from "../order/menu.ts";
 import { resolveOwnedSource } from "../order/ownership.ts";
 import { ownPieces } from "../order/guards.ts";
 import { buildSelectionsHash, resolveItemModifiers } from "../order/selections.ts";
@@ -71,8 +71,7 @@ export function registerPrepareMealTool(server: McpServer): void {
         args.itemId,
         args.deliveryId,
       );
-      const fullDetail = itemDetail(item, menu);
-      const detail = compactItemDetail(fullDetail);
+      const detail = itemDetail(item, menu);
       const owned = ownPieces(delivery, userId);
       const source =
         mode === "set" && (args.sourcePieceId != null || owned.length <= 1)
@@ -135,7 +134,7 @@ export function registerPrepareMealTool(server: McpServer): void {
               : "";
           return appResult(
             prepareMealResultSchema,
-            `Native extended forms are unavailable on this MCP connection.${connection} The host must advertise form support.\n\n${fmtItemDetail(fullDetail)}${targets}\nAsk the user for these choices in chat, then call set_meal for a preview. Nothing was ordered.`,
+            `Native extended forms are unavailable on this MCP connection.${connection} The host must advertise form support.\n\n${fmtItemDetail(detail)}${targets}\nAsk the user for these choices in chat, then call set_meal for a preview. Nothing was ordered.`,
             {
               mode: "needs_input",
               phase: "options",

@@ -80,6 +80,44 @@ describe("mutation transport", () => {
     expect(redirect).toBe("manual");
   });
 
+  test("a stalled CSRF request times out before a mutation can be sent", async () => {
+    const requested: string[] = [];
+    const c = new ForkableClient({
+      session: { ...session(), csrf: undefined },
+      timeoutMs: 10,
+      fetchImpl: async (url, init) => {
+        requested.push(url);
+        const signal = init?.signal;
+        if (!signal) throw new Error("Missing deadline");
+        signal.throwIfAborted();
+        return new Promise<Response>((_, reject) =>
+          signal.addEventListener("abort", () => reject(signal.reason), { once: true }),
+        );
+      },
+    });
+    await expect(c.mutate("removePiece", "errors", {})).rejects.toMatchObject({
+      name: "TimeoutError",
+    });
+    expect(requested.map((url) => new URL(url).pathname)).toEqual(["/api/v2/csrf_token"]);
+  });
+
+  test("an empty payload is ambiguous even when the operation key exists", async () => {
+    let calls = 0;
+    const c = client(async () => {
+      calls++;
+      return response(200, { data: { removePiece: {} } });
+    });
+    await expect(c.mutate("removePiece", "errors", {})).rejects.toBeInstanceOf(
+      MutationOutcomeUnknownError,
+    );
+    expect(calls).toBe(1);
+  });
+
+  test("explicit nullable errors are distinct from missing errors", async () => {
+    const c = client(async () => response(200, { data: { removePiece: { errors: null } } }));
+    await expect(c.mutate("removePiece", "errors", {})).resolves.toEqual({ errors: null });
+  });
+
   test("does not replay malformed JSON or a missing payload", async () => {
     let malformedCalls = 0;
     const malformed = client(async () => {
@@ -264,6 +302,89 @@ describe("mutation transport", () => {
 });
 
 describe("query transport", () => {
+  test("concurrent reads share only exact requests for the same credentials and delegation", async () => {
+    let calls = 0;
+    const fetchImpl: FetchImpl = async () => response(200, { data: { value: ++calls } });
+    const read = (patch: Partial<SessionRecord> = {}, id = 1) =>
+      new ForkableClient({
+        session: { ...session(), ...patch },
+        fetchImpl,
+        shareReads: true,
+      }).query("value", { id });
+    const [first, joined, ...others] = await Promise.all([
+      read(),
+      read(),
+      read({ cookie: "other" }),
+      read({ csrf: "other" }),
+      read({ delegationSessionId: "other" }),
+      read({}, 2),
+      client(fetchImpl).query("value", { id: 1 }),
+    ]);
+    expect(joined).toBe(first);
+    const distinct = new Set([first, ...others]);
+    expect(distinct.size).toBe(1 + others.length);
+    expect(distinct.has(await read())).toBe(false);
+  });
+
+  test("a shared read rotates once for dependent requests on both clients", async () => {
+    const cookies: string[] = [];
+    let rotations = 0;
+    const create = () =>
+      new ForkableClient({
+        session: session(),
+        shareReads: true,
+        onSessionChange: async () => {
+          rotations++;
+        },
+        fetchImpl: async (_, init) => {
+          cookies.push(new Headers(init?.headers).get("cookie")!);
+          return response(
+            200,
+            { data: { value: 1 } },
+            cookies.length === 1 ? ["sticky=two; Path=/"] : [],
+          );
+        },
+      });
+    const a = create(),
+      b = create();
+    await Promise.all([a.query("value"), b.query("value")]);
+    await b.query("value");
+    expect(rotations).toBe(1);
+    expect(cookies).toEqual([session().cookie, session().cookie.replace("one", "two")]);
+  });
+
+  test("a post-write read cannot join an earlier request, even if the write outcome is unknown", async () => {
+    let calls = 0;
+    const first = Promise.withResolvers<Response>();
+    const reader = new ForkableClient({
+      session: session(),
+      shareReads: true,
+      fetchImpl: async () =>
+        ++calls === 1 ? first.promise : response(200, { data: { value: calls } }),
+    });
+    const stale = reader.query("value");
+    const writer = client(async () => response(503, {}));
+    await expect(writer.mutate("removePiece", "errors", {})).rejects.toBeInstanceOf(
+      MutationOutcomeUnknownError,
+    );
+    const fresh = reader.query("value");
+    first.resolve(response(200, { data: { value: 1 } }));
+    expect(await Promise.all([stale, fresh])).toEqual([1, 2]);
+  });
+
+  test("shared failures are evicted before a retry", async () => {
+    let calls = 0;
+    const reader = new ForkableClient({
+      session: session(),
+      shareReads: true,
+      fetchImpl: async () =>
+        ++calls === 1 ? response(422, {}) : response(200, { data: { value: calls } }),
+    });
+    const results = await Promise.allSettled([reader.query("value"), reader.query("value")]);
+    expect(results.map((r) => r.status)).toEqual(["rejected", "rejected"]);
+    expect(await reader.query("value")).toBe(2);
+  });
+
   test("retries one transport failure", async () => {
     let calls = 0;
     let redirect: RequestRedirect | undefined;

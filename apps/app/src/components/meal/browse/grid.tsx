@@ -1,5 +1,4 @@
 import { type MenuView } from "@/app/lib/menu-filters.ts";
-import { itemKey } from "@/app/lib/tools.ts";
 import { type Menu } from "@forkable-mcp/shared/contracts/meals.ts";
 import { MealCard } from "./card.tsx";
 import { MealCardsLoading } from "./loading.tsx";
@@ -12,7 +11,6 @@ export function MealCards({
   busy,
   loading,
   choose,
-  prefetchMeal,
 }: {
   menus: Menu[];
   view: MenuView;
@@ -20,7 +18,6 @@ export function MealCards({
   busy: boolean;
   loading: boolean;
   choose: (menuId: number, itemId: number) => void;
-  prefetchMeal: (menuId: number, itemId: number) => Promise<void>;
 }) {
   const { items, restaurants, layout } = view;
   if (loading && !items.length) return <MealCardsLoading />;
@@ -31,9 +28,9 @@ export function MealCards({
   function cards(results: typeof items) {
     return (
       <div className="meals">
-        {results.map(({ menu, item, rank }) => (
+        {results.map(({ key, menu, item, rank }) => (
           <MealCard
-            key={itemKey(menu.menuId, item.itemId)}
+            key={key}
             name={item.name}
             imageUrl={item.imageUrl}
             restaurant={menu.name}
@@ -44,7 +41,6 @@ export function MealCards({
             recommendationRank={rank}
             disabled={busy}
             onChoose={() => choose(menu.menuId, item.itemId)}
-            onPrefetch={() => prefetchMeal(menu.menuId, item.itemId)}
           />
         ))}
       </div>

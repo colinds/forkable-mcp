@@ -1,6 +1,7 @@
 import { BrowserToolbar } from "@/app/components/browser-toolbar.tsx";
 import { ArrowLeft } from "lucide-react";
 import { IconButton } from "@/app/components/icon-button.tsx";
+import { MealReviewDialog } from "@/app/components/meal/editor/review-dialog.tsx";
 import { Outlet } from "@tanstack/react-router";
 import { useMealApp } from "@/app/lib/app-context.ts";
 import { MealEditorContext } from "@/app/lib/editor-context.ts";
@@ -21,10 +22,8 @@ export function MealBrowserPage() {
   const [displayError, setDisplayError] = useState<string>();
   const menuHeading = useRef<HTMLHeadingElement>(null);
   const browser = useMealBrowser();
-  const { state } = browser;
-  const presentation = displayMode === "fullscreen" ? "browse" : browser.view;
+  const { state, presentation, editing } = browser;
   const compact = presentation !== "browse";
-  const editing = browser.editing;
   const inlineEditor = displayMode === "inline" && editing;
   const view = useMemo(
     () =>
@@ -47,10 +46,12 @@ export function MealBrowserPage() {
   );
   const contextFailed = useModelContext(
     { ...state, presentation, source: "", choices: {}, instructions: "" },
-    inlineEditor ? { ...view, ordered: [] } : view,
-    state.deliveriesLoaded && !state.busy && !editing ? updateContext : undefined,
+    view,
+    !state.busy && !editing && (presentation === "delivery" || !state.mealsLoading)
+      ? updateContext
+      : undefined,
   );
-  const { delivery, detail, busy, notice, problem } = state;
+  const { delivery, busy, notice, problem } = state;
   const [opener, setOpener] = useState<HTMLElement>();
   function openFullView() {
     setDisplayError(undefined);
@@ -64,11 +65,9 @@ export function MealBrowserPage() {
   let title = "Meals";
   if (presentation === "browse") title = "Deliveries";
   else if (presentation === "delivery") title = "Your delivery";
-  else if (state.query.trim() || state.searchFromServer) title = "Search meals";
+  else if (state.query.trim()) title = "Search meals";
   else if (state.filters.recommendedOnly) title = "Recommended meals";
   else if (activeFilterCount(state.filters)) title = "Filtered meals";
-  let emptyMessage = "Unable to load deliveries. Refresh to try again.";
-  if (state.deliveriesLoaded) emptyMessage = "No upcoming deliveries.";
   function choose(menuId: number, itemId: number, sourcePieceId?: string | number) {
     setOpener(document.activeElement instanceof HTMLElement ? document.activeElement : undefined);
     browser.choose(menuId, itemId, sourcePieceId);
@@ -126,16 +125,15 @@ export function MealBrowserPage() {
               Chat context could not be updated. Try reopening the app.
             </p>
           )}
-          {notice && !detail && !state.selectedMeal && (
+          {notice && !state.selectedMeal && (
             <p className={`notice ${problem ? "error" : ""}`} role={problem ? "alert" : "status"}>
               {notice}
             </p>
           )}
-          {!state.deliveries.length && <p className="empty">{emptyMessage}</p>}
+          {!state.deliveries.length && <p className="empty">No upcoming deliveries.</p>}
           {!!state.deliveries.length && (
             <>
-              {(presentation === "browse" ||
-                (presentation === "delivery" && browser.launch.showDates)) && (
+              {presentation === "browse" && (
                 <DateStrip
                   deliveries={state.deliveries}
                   selectedId={delivery?.deliveryId}
@@ -149,7 +147,6 @@ export function MealBrowserPage() {
                   menus={state.menus}
                   busy={busy}
                   choose={choose}
-                  prefetchMeal={browser.prefetchMeal}
                   status={state.deliveryStatus}
                   onBrowseMeals={!isPastDelivery(delivery.date) ? browseMeals : undefined}
                 />
@@ -186,7 +183,7 @@ export function MealBrowserPage() {
                       onQueryChange={browser.setQuery}
                       busy={busy}
                       onChange={browser.setFilters}
-                      onClear={() => browser.setQuery("")}
+                      onClear={browser.clearFilters}
                     />
                     {(!compact || state.filters.recommendedOnly) &&
                       state.recommendationsUnavailable && (
@@ -203,7 +200,6 @@ export function MealBrowserPage() {
                       busy={busy || (state.filters.recommendedOnly && state.recommendationsLoading)}
                       loading={state.mealsLoading}
                       choose={choose}
-                      prefetchMeal={browser.prefetchMeal}
                     />
                   </section>
                 )
@@ -212,6 +208,7 @@ export function MealBrowserPage() {
           )}
         </div>
         <Outlet />
+        {browser.review && <MealReviewDialog review={browser.review} />}
       </div>
     </MealEditorContext>
   );

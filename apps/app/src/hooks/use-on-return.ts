@@ -1,7 +1,14 @@
-import { useEffect, useEffectEvent } from "react";
+import { useEffect, useEffectEvent, useRef } from "react";
 
-export function useOnReturn(onReturn: () => void): void {
-  const notify = useEffectEvent(onReturn);
+export function useOnReturn(ready: boolean, onReturn: () => void): void {
+  const deferred = useRef(false);
+  const notify = useEffectEvent(() => {
+    deferred.current = !ready;
+    if (ready) onReturn();
+  });
+  useEffect(() => {
+    if (ready && deferred.current) notify();
+  }, [ready]);
 
   useEffect(() => {
     let away = false;

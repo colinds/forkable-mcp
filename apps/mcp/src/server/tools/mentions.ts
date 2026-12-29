@@ -5,23 +5,26 @@ import {
   referenceUri,
   referenceDate,
 } from "@forkable-mcp/shared/meal-reference.ts";
-import { compactDelivery } from "../order/delivery.ts";
 import { registerMentions } from "@/server/mentions.ts";
-import type { Menu } from "@/server/order/types.ts";
+import type { MenuSummary } from "@/server/order/types.ts";
 import { type McpServer } from "@modelcontextprotocol/server";
 import { formatDate, formatDay } from "@/server/order/format.ts";
 
 import { ok } from "@/server/results.ts";
 import { guard } from "@/server/tools/shared.ts";
-import { inProgressIds, loadDeliveries, findDelivery, loadMenus } from "@/server/order/data.ts";
+import {
+  inProgressIds,
+  loadDeliveries,
+  findDelivery,
+  loadMenuSummaries,
+} from "@/server/order/data.ts";
 import {
   flattenItems,
-  resolveOneItem,
+  loadAvailableItem,
   itemDetail,
-  compactItemDetail,
   fmtItemModifiers,
 } from "@/server/order/menu.ts";
-import { windowName, fmtDelivery } from "@/server/order/delivery.ts";
+import { windowName, deliveryListEntry } from "@/server/order/delivery.ts";
 
 const reference = (uri: string, title: string) => ({
   type: "resource_link" as const,
@@ -60,7 +63,7 @@ export function registerMentionTools(server: McpServer): void {
             );
           });
         if (terms.length) {
-          const menuRequests = new Map<string, Promise<Menu[]>>();
+          const menuRequests = new Map<string, Promise<MenuSummary[]>>();
           // Fetch only current account menus, in small batches; bound the returned reference list.
           for (let offset = 0; offset < deliveries.length && results.length < 30; offset += 3) {
             // eslint-disable-next-line no-await-in-loop -- Bound concurrent menu requests to three.
@@ -69,7 +72,7 @@ export function registerMentionTools(server: McpServer): void {
                 const key = JSON.stringify([delivery.club?.id, delivery.availableMenuIds ?? []]);
                 let request = menuRequests.get(key);
                 if (!request) {
-                  request = loadMenus(client, delivery);
+                  request = loadMenuSummaries(client, delivery);
                   menuRequests.set(key, request);
                 }
                 return { delivery, menus: await request };
@@ -104,17 +107,12 @@ export function registerMentionTools(server: McpServer): void {
             "This delivery is no longer in your upcoming deliveries. Refresh Forkable to find a current reference.",
           );
         if (ref.menuId == null || ref.itemId == null)
-          return ok(fmtDelivery(delivery, await inProgressIds(client), userId));
-        const { item, menu } = resolveOneItem(
-          await loadMenus(client, delivery),
-          ref.itemId,
-          ref.menuId,
-          ref.deliveryId,
-        );
+          return ok(deliveryListEntry(delivery, await inProgressIds(client), userId).text);
+        const { item, menu } = await loadAvailableItem(client, delivery, ref.itemId, ref.menuId);
         const detail = itemDetail(item, menu);
         const meal = createMealReference({
-          delivery: compactDelivery(delivery, new Set(), userId),
-          detail: compactItemDetail(detail),
+          delivery: deliveryListEntry(delivery, undefined, userId).delivery,
+          detail,
           restaurant: menu.displayName || menu.name || "Restaurant",
         });
         return ok([formatMealReference(meal), ...fmtItemModifiers(detail)].join("\n"));

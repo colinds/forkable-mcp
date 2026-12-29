@@ -1,4 +1,5 @@
-import { afterEach, expect, mock, setSystemTime, test } from "bun:test";
+import { refreshMeals } from "@/app/lib/meal-refresh.ts";
+import { afterEach, expect, mock, test } from "bun:test";
 import { createMealQueries, createQueryClient } from "@/app/lib/queries.ts";
 import type { Delivery } from "@forkable-mcp/shared/contracts/meals.ts";
 
@@ -10,7 +11,6 @@ function client() {
 }
 afterEach(() => {
   clients.splice(0).forEach((instance) => instance.clear());
-  setSystemTime();
 });
 
 const item = {
@@ -83,44 +83,32 @@ test("MCP errors are rejected without additional Query retries", async () => {
   expect(write).toHaveBeenCalledTimes(1);
 });
 
-test("tool-result seed data populates the same cache used by page loaders", async () => {
-  const menus = [{ menuId: 10, name: "Kitchen", items: [item] }];
-  const call = mock(async () => ({ content: [], structuredContent: { menus } }));
-  const queries = createMealQueries(call, {
-    input: { deliveryId: 1 },
-    result: { structuredContent: { menus } },
-  });
-  expect(await client().ensureQueryData(queries.menus(delivery))).toMatchObject([
-    { menuId: 10, name: "Kitchen", items: [{ itemId: 7, name: "Curry" }] },
-  ]);
-  expect(call).not.toHaveBeenCalled();
-});
-
-test("seeded deliveries use the same chronological order as fresh reads", async () => {
+test("launch uses the specified range and sorts fresh deliveries", async () => {
   const later = { ...delivery, deliveryId: 2, date: "2099-10-06" };
-  const call = mock(async () => ({ content: [], structuredContent: { deliveries: [] } }));
-  const queries = createMealQueries(call, {
-    input: {},
-    result: { structuredContent: { deliveries: [later, delivery] } },
-  });
+  const call = mock(async () => ({ structuredContent: { deliveries: [later, delivery] } }));
+  const input = { from: delivery.date, to: later.date };
+  const queries = createMealQueries(call, { input, result: {} });
   const listed = await client().ensureQueryData(queries.deliveries());
   expect(listed.map((entry) => entry.deliveryId)).toEqual([1, 2]);
-  expect(call).not.toHaveBeenCalled();
+  expect(call).toHaveBeenCalledWith("list_deliveries", input);
 });
 
-test("evicted launch data retains its original age and refetches instead of becoming fresh again", async () => {
-  const menus = [{ menuId: 10, name: "Original menu", items: [item] }];
-  const fresh = [{ menuId: 10, name: "Updated menu", items: [item] }];
-  const call = mock(async () => ({ content: [], structuredContent: { menus: fresh } }));
-  const queries = createMealQueries(call, {
-    input: { deliveryId: 1 },
-    result: { structuredContent: { menus } },
-  });
+test("manual refresh marks other dates stale without loading them, while writes stay scoped", async () => {
   const cache = client();
-  expect((await cache.fetchQuery(queries.menus(delivery)))[0]?.name).toBe("Original menu");
-  expect(call).not.toHaveBeenCalled();
-  cache.removeQueries({ queryKey: queries.menus(delivery).queryKey });
-  setSystemTime(new Date(Date.now() + 6 * 60_000));
-  expect((await cache.fetchQuery(queries.menus(delivery)))[0]?.name).toBe("Updated menu");
-  expect(call).toHaveBeenCalledTimes(1);
+  const menuReads: number[] = [];
+  const queries = createMealQueries(async (name, args) => {
+    if (name === "list_deliveries") return { structuredContent: { deliveries: [delivery] } };
+    if (name !== "get_menus" || !("deliveryId" in args)) throw Error("Unexpected read");
+    menuReads.push(args.deliveryId);
+    return { structuredContent: { menus: [{ menuId: 10, name: "Kitchen", items: [item] }] } };
+  });
+  const other = queries.menus({ ...delivery, deliveryId: 2 });
+  await cache.fetchQuery(other);
+  await refreshMeals(cache, queries, 1, "write");
+  await cache.fetchQuery(other);
+  expect(menuReads).toEqual([2]);
+  await refreshMeals(cache, queries, 1, "manual");
+  expect(menuReads).toEqual([2]);
+  await cache.fetchQuery(other);
+  expect(menuReads).toEqual([2, 2]);
 });

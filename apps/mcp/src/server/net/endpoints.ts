@@ -4,6 +4,9 @@ export const ENDPOINT = "https://forkable.com/api/v2/graphql";
 export const PUBLIC_ENDPOINT = "https://forkable.com/api/v2/public/graphql";
 export const CSRF_URL = "https://forkable.com/api/v2/csrf_token";
 
+/** Each attempt gets a fresh deadline, including login and CSRF recovery. */
+export const requestSignal = (timeoutMs = 20_000) => AbortSignal.timeout(timeoutMs);
+
 // A browser-shaped User-Agent so Forkable's WAF doesn't bot-bucket us into empty 5xx/challenges
 // (a bare Bun/undici UA can get filtered).
 export const BROWSER_UA =

@@ -54,6 +54,8 @@ describe("write tool planning", () => {
   let home: string;
   let deliveries: Delivery[];
   let menus: Menu[];
+  let menuReads: number;
+  let clubMenus: Map<number, Menu[]>;
   let dietChecks: number;
   let dietResponse: string[] | Error;
   let handlers: Map<string, ToolHandler>;
@@ -74,6 +76,8 @@ describe("write tool planning", () => {
 
     deliveries = [delivery(1)];
     menus = [menu()];
+    menuReads = 0;
+    clubMenus = new Map();
     dietChecks = 0;
     dietResponse = [];
     mutations = [];
@@ -85,9 +89,12 @@ describe("write tool planning", () => {
       myDeliveries: deliveries,
       me: { id: USER_ID },
     })) as typeof ForkableClient.prototype.gql;
-    ForkableClient.prototype.query = (async (root: string) => {
+    ForkableClient.prototype.query = (async (root: string, args?: { clubId?: number }) => {
       if (root === "me") return { id: USER_ID };
-      if (root === "menus") return menus;
+      if (root === "menus") {
+        menuReads++;
+        return args?.clubId == null ? menus : (clubMenus.get(args.clubId) ?? menus);
+      }
       if (root === "mealRestrictions") {
         dietChecks++;
         if (dietResponse instanceof Error) throw dietResponse;
@@ -233,7 +240,7 @@ describe("write tool planning", () => {
 
   test("adds without replacing when explicitly requested", async () => {
     menus[0]!.sections[0]!.items[0]!.name = "Test Bowl ";
-    const verifyAdd = async (target: Delivery) => {
+    const verifyAdd = async (target: Delivery, additional = true) => {
       deliveries = [target];
       const preview = await handlers.get("set_meal")!({
         deliveryId: 1,
@@ -243,6 +250,9 @@ describe("write tool planning", () => {
         autoConfirm: true,
       });
       expect(structured(preview).mode).toBe("preview");
+      expect(structured(preview).warnings).toEqual(
+        additional ? [expect.objectContaining({ code: "additional_meal" })] : [],
+      );
       expect(structured(preview).summary).toContain(
         "Add Test Bowl without replacing any existing meal",
       );
@@ -260,7 +270,11 @@ describe("write tool planning", () => {
       expect(structured(confirmed).mode).toBe("executed");
     };
 
-    await verifyAdd(delivery(1));
+    await verifyAdd(delivery(1), false);
+    await verifyAdd(
+      delivery(1, [{ id: "other", itemId: 1, menuId: MENU_ID, userId: USER_ID + 1 }]),
+      false,
+    );
     await verifyAdd(
       delivery(1, [{ id: "only", itemId: 1, menuId: MENU_ID, userId: USER_ID, name: "Only Bowl" }]),
     );
@@ -279,7 +293,7 @@ describe("write tool planning", () => {
       ],
     });
 
-    expect(mutations).toHaveLength(3);
+    expect(mutations).toHaveLength(4);
     for (const mutation of mutations) {
       expect(mutation).toEqual({
         name: "addPiece",
@@ -299,7 +313,7 @@ describe("write tool planning", () => {
       expect(mutation.input).not.toHaveProperty("oldPieceId");
       expect(mutation.input).not.toHaveProperty("sourcePieceId");
     }
-    expect(dietChecks).toBe(3);
+    expect(dietChecks).toBe(4);
   });
 
   test("binds additional-meal intent to confirmation", async () => {
@@ -346,6 +360,83 @@ describe("write tool planning", () => {
     expect(mutations).toEqual([]);
   });
 
+  test("includes hidden defaults in the authoritative preview price", async () => {
+    menus[0]!.sections[0]!.items[0]!.modifiers = [
+      { id: 1, hidden: true, required: true, max: 1, options: [{ id: 2, name: "Side", price: 2 }] },
+    ];
+    const result = await handlers.get("set_meal")!({
+      deliveryId: 1,
+      menuId: MENU_ID,
+      itemId: ITEM_ID,
+    });
+    expect(structured(result).totalCents).toBe(1450);
+    expect(mutations).toEqual([]);
+  });
+
+  test("refuses to combine different club prices into one batch", async () => {
+    deliveries = [
+      { ...delivery(1), club: { id: 1 } },
+      { ...delivery(2), club: { id: 2 } },
+    ];
+    clubMenus.set(1, [menu(10)]);
+    clubMenus.set(2, [menu(15)]);
+    const result = await handlers.get("set_meal_all")!({
+      deliveryIds: [1, 2],
+      menuId: MENU_ID,
+      itemId: ITEM_ID,
+    });
+    expect(result.isError).toBe(true);
+    expect(menuReads).toBe(2);
+    expect(structured(result).confirmToken).toBeUndefined();
+  });
+
+  test("mixed notes support warns and a missing club price only blocks with a ceiling", async () => {
+    deliveries = [1, 2].map((id) => Object.assign(delivery(id), { club: { id } }));
+    const setAll = handlers.get("set_meal_all")!;
+    const batch = () =>
+      setAll({
+        deliveryIds: [1, 2],
+        menuId: MENU_ID,
+        itemId: ITEM_ID,
+        instructions: "no sauce",
+      });
+    clubMenus.set(2, [{ ...menu(), disableSpecialInstructions: true }]);
+    expect(structured(await batch())).toMatchObject({
+      mode: "preview",
+      totalCents: 1250,
+      warnings: [{ code: "instructions_not_supported" }],
+    });
+    clubMenus.set(2, [menu(null)]);
+    expect(structured(await batch())).toMatchObject({ mode: "preview", totalCents: null });
+    process.env.FORKABLE_MAX_TOTAL = "20";
+    expect(structured(await batch())).toMatchObject({
+      mode: "blocked",
+      blockers: [{ code: "price_unknown_for_ceiling" }],
+    });
+  });
+
+  test("checks hidden defaults by club even at the same total", async () => {
+    deliveries = [
+      { ...delivery(1), club: { id: 1 } },
+      { ...delivery(2), club: { id: 2 } },
+    ];
+    const target = { deliveryIds: [1, 2], menuId: MENU_ID, itemId: ITEM_ID };
+    const first = await handlers.get("set_meal_all")!(target);
+    expect(structured(first)).toMatchObject({ mode: "preview", totalCents: 1250 });
+    expect(menuReads).toBe(2);
+    expect(dietChecks).toBe(1);
+
+    const secondMenu = menu();
+    secondMenu.sections[0]!.items[0]!.modifiers = [
+      { id: 1, hidden: true, required: true, options: [{ id: 2, name: "Side" }] },
+    ];
+    clubMenus.set(2, [secondMenu]);
+    const second = await handlers.get("set_meal_all")!(target);
+    expect(second.isError).toBe(true);
+    expect(structured(second).confirmToken).toBeUndefined();
+    expect(dietChecks).toBe(1);
+  });
+
   test("deduplicates a batch and runs Forkable's diet check once", async () => {
     deliveries = [delivery(1), delivery(2)];
     const result = await handlers.get("set_meal_all")!({
@@ -357,6 +448,7 @@ describe("write tool planning", () => {
     expect(structured(result).mode).toBe("preview");
     expect(structured(result).summary).toContain('instructions: "sauce on the side"');
     expect(dietChecks).toBe(1);
+    expect(menuReads).toBe(1);
     const confirmed = await handlers.get("set_meal_all")!({
       deliveryIds: [1, 2],
       menuId: MENU_ID,
@@ -469,6 +561,7 @@ describe("write tool planning", () => {
       menuId: MENU_ID,
       itemId: ITEM_ID,
     });
+    expect(structured(withoutCeiling).totalCents).toBeNull();
     expect(structured(withoutCeiling).mode).toBe("preview");
     expect(structured(withoutCeiling)).not.toHaveProperty("details");
     expect(

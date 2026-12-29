@@ -1,5 +1,5 @@
 import type { MenuView } from "@/app/lib/menu-filters.ts";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 import { browserContext, type UpdateContext } from "@/app/lib/model-context.ts";
 
 export function useModelContext(
@@ -8,27 +8,25 @@ export function useModelContext(
   update?: UpdateContext,
 ) {
   const [failed, setFailed] = useState(false);
-  const pending = useRef(Promise.resolve());
-  const snapshot = update ? JSON.stringify(browserContext(view, menu)) : undefined;
+  const payload = update && browserContext(view, menu);
+  const snapshot = JSON.stringify(payload);
+  const publish = useEffectEvent(async (signal: AbortSignal) => {
+    if (!update || !payload) return;
+    try {
+      await update(payload, signal);
+      if (!signal.aborted) setFailed(false);
+    } catch {
+      if (!signal.aborted) setFailed(true);
+    }
+  });
+
   useEffect(() => {
     if (!update || !snapshot) return;
-    const payload: ReturnType<typeof browserContext> = JSON.parse(snapshot);
-    let cancelled = false;
-    const timer = setTimeout(() => {
-      // Send in order and skip superseded snapshots instead of letting stale replies win.
-      pending.current = pending.current.then(async () => {
-        if (cancelled) return;
-        try {
-          await update(payload);
-          if (!cancelled) setFailed(false);
-        } catch {
-          if (!cancelled) setFailed(true);
-        }
-      });
-    }, 100);
+    const controller = new AbortController();
+    const timer = setTimeout(() => void publish(controller.signal), 100);
     return () => {
       clearTimeout(timer);
-      cancelled = true;
+      controller.abort();
     };
   }, [snapshot, update]);
   return failed;

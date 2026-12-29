@@ -5,7 +5,7 @@ import { type MenuView, type MenuFilters } from "./menu-filters.ts";
 import type { App, McpUiSupportedContentBlockModalities } from "@modelcontextprotocol/ext-apps";
 import type { Delivery, Detail, Menu } from "@forkable-mcp/shared/contracts/meals.ts";
 export type ModelContext = Parameters<App["updateModelContext"]>[0];
-export type UpdateContext = (context: ModelContext) => Promise<unknown>;
+export type UpdateContext = (context: ModelContext, signal?: AbortSignal) => Promise<unknown>;
 
 /** Explicit allowlist: never include auth state, raw tool results, or confirmation credentials. */
 export function browserContext(
@@ -124,8 +124,9 @@ export function createContextUpdater(
       await app.updateModelContext(payload);
     lastSent = snapshot;
   }
-  return (context) => {
-    const next = pending.then(() => send(context));
+  return (context, signal) => {
+    // A superseded view may still be queued behind a slow host update.
+    const next = pending.then(() => (signal?.aborted ? undefined : send(context)));
     pending = next.catch(() => {});
     return next;
   };

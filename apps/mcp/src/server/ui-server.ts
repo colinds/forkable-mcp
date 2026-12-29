@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import type { McpUiResourceMeta } from "@modelcontextprotocol/ext-apps";
 import type { McpServer } from "@modelcontextprotocol/server";
 import {
   registerAppTool,
@@ -26,8 +27,13 @@ export const MEAL_BROWSER_INSTRUCTIONS =
   "launch instructions rather than meal data.";
 
 // Standard MCP Apps metadata with aliases for OpenAI hosts using the earlier UI bridge.
+const entrypoints = [{ type: "global" }, { type: "thread" }];
+const displayModes = {
+  preferredDisplayMode: "inline",
+  availableDisplayModes: ["inline", "fullscreen"],
+} satisfies McpUiResourceMeta;
 export const MEAL_APP_META = {
-  ui: { resourceUri: APP_URI, visibility: ["model", "app"] },
+  ui: { resourceUri: APP_URI, entrypoints, visibility: ["model", "app"] },
   "openai/outputTemplate": APP_URI,
   "openai/widgetAccessible": true,
 } satisfies McpUiAppToolConfig["_meta"];
@@ -57,7 +63,7 @@ export function registerMealBrowser(
     _meta: {
       ...MEAL_APP_META,
       "openai/iconStyle": "monochrome",
-      "openai/ui": { entrypoints: [{ type: "global" }, { type: "thread" }] },
+      "openai/ui": { entrypoints },
     },
   } satisfies McpUiAppToolConfig & { icons: typeof FORK_ICONS };
 
@@ -79,16 +85,14 @@ export function registerMealBrowser(
         text: await readHtml(),
         _meta: {
           ui: {
+            ...displayModes,
             prefersBorder: false,
             csp: {
               connectDomains: [],
               resourceDomains: [...IMAGE_ORIGINS, "https://assets.claude.ai"],
             },
           },
-          "openai/ui": {
-            preferredDisplayMode: "inline",
-            availableDisplayModes: ["inline", "fullscreen"],
-          },
+          "openai/ui": displayModes,
         },
       },
     ],

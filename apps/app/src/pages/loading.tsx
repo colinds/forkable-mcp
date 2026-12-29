@@ -12,9 +12,6 @@ export function MealAppLoading() {
       <MealPageLoading />
     </div>
   ) : (
-    <BrowserLoading
-      view={view}
-      showDates={view === "browse" || (view === "delivery" && queries.launch.showDates)}
-    />
+    <BrowserLoading view={view} />
   );
 }

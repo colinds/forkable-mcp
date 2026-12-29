@@ -24,12 +24,8 @@ export function ownPieces(d: Delivery, userId?: number): Piece[] {
   return ownedOrders(d, userId).flatMap((o) => o.pieces);
 }
 
-/** Every piece across all venue orders, including guest picks. */
-export function allPieces(d: Delivery): Piece[] {
-  return (d.orders ?? []).flatMap((o) => o.pieces ?? []);
-}
-
 export type GuardCode =
+  | "additional_meal"
   | "menu_not_available"
   | "selection_invalid"
   | "over_total_ceiling"

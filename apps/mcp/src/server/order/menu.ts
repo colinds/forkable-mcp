@@ -1,7 +1,9 @@
+import type { ForkableClient } from "../net/client.ts";
+import { loadMenusByIds } from "./data.ts";
 import { type Menu as PublicMenu, type Detail } from "@forkable-mcp/shared/contracts/meals.ts";
 import { optionPrice, resolveItemModifiers } from "@/server/order/selections.ts";
 import { formatMoney } from "@/server/order/format.ts";
-import { type Menu, type MenuItem } from "@/server/order/types.ts";
+import { type Menu, type MenuItem, type MenuSummary, type Delivery } from "@/server/order/types.ts";
 import { ingredientCategories, type loadMenuIndicators } from "./menu-indicators.ts";
 
 export function formatKnownPrice(value: number | null | undefined): string {
@@ -12,40 +14,50 @@ export function formatKnownPrice(value: number | null | undefined): string {
 
 type ResolvedItem = { item: MenuItem; menu: Menu };
 
-export function flattenItems(menus: Menu[]): ResolvedItem[] {
+export function flattenItems<Modifier>(menus: Menu<Modifier>[]) {
   return menus.flatMap((menu) =>
     menu.sections.flatMap((s) => s.items.map((item) => ({ item, menu }))),
   );
 }
 
-// Item ids are not unique across menus; identity is the (menuId, itemId) pair.
-export function findItem(
-  items: ResolvedItem[],
-  menuId: number,
-  itemId: number,
-): ResolvedItem | undefined {
-  return items.find((x) => x.menu.id === menuId && x.item.id === itemId);
+// Preserve the first occurrence if a menu lists an item under several sections.
+export function itemLookup(menus: MenuSummary[]) {
+  const items = new Map<string, MenuItem<{ id: number }>>();
+  for (const { menu, item } of flattenItems(menus)) {
+    const key = `${menu.id}:${item.id}`;
+    if (!items.has(key)) items.set(key, item);
+  }
+  return (menuId: number, itemId: number) => {
+    const item = items.get(`${menuId}:${itemId}`);
+    return {
+      menuId,
+      itemId,
+      name: item?.name ?? null,
+      price: item?.price ?? null,
+      imageUrl: item?.imageUrl ?? null,
+    };
+  };
 }
 
-function matchItemId(items: ResolvedItem[], itemId: number, menuId?: number): ResolvedItem[] {
-  return items.filter((x) => x.item.id === itemId && (menuId == null || x.menu.id === menuId));
-}
-
-/** Resolve exactly one item/menu pair. */
-export function resolveOneItem(
-  menus: Menu[],
+/** Restrict details to available menus. An unqualified ID still needs an ambiguity check. */
+export async function loadAvailableItem(
+  client: ForkableClient,
+  delivery: Delivery,
   itemId: number,
-  menuId: number | undefined,
-  deliveryId: number,
-): ResolvedItem {
-  const matches = matchItemId(flattenItems(menus), itemId, menuId);
+  menuId?: number,
+): Promise<ResolvedItem> {
+  const deliveryId = delivery.id;
+  const ids = (delivery.availableMenuIds ?? []).filter((id) => menuId == null || id === menuId);
+  const menus = ids.length ? await loadMenusByIds(client, delivery, ids) : [];
+  if (menuId != null) return resolveExactItem(menus, menuId, itemId, deliveryId);
+  const matches = flattenItems(menus).filter(({ item }) => item.id === itemId);
   if (matches.length === 0) {
     throw new Error(`Item ${itemId} is not on any menu available for delivery ${deliveryId}.`);
   }
   if (matches.length > 1) {
-    const ids = [...new Set(matches.map((m) => m.menu.id))].join(", ");
+    const matchingMenus = [...new Set(matches.map((m) => m.menu.id))].join(", ");
     throw new Error(
-      `Item ${itemId} appears on multiple menus for delivery ${deliveryId} (menus: ${ids}); ` +
+      `Item ${itemId} appears on multiple menus for delivery ${deliveryId} (menus: ${matchingMenus}); ` +
         `pass menuId to disambiguate.`,
     );
   }
@@ -64,7 +76,7 @@ export function resolveExactItem(
   if (matches.length !== 1) {
     throw new Error(
       matches.length
-        ? `Menu ${menuId} contains item ${itemId} more than once; refusing an ambiguous write.`
+        ? `Menu ${menuId} contains item ${itemId} more than once; refusing an ambiguous match.`
         : `Item ${itemId} was not found on menu ${menuId} for delivery ${deliveryId}.`,
     );
   }
@@ -73,7 +85,7 @@ export function resolveExactItem(
 
 /** Menu and item identity plus the fields needed to choose what to order. */
 export function compactMenus(
-  menus: Menu[],
+  menus: MenuSummary[],
   diets?: Map<number, string>,
   indicators?: Awaited<ReturnType<typeof loadMenuIndicators>>,
 ): PublicMenu[] {
@@ -98,24 +110,11 @@ export function compactMenus(
   }));
 }
 
-export function compactItemDetail(detail: ReturnType<typeof itemDetail>): Detail {
-  return {
-    menuId: detail.menuId,
-    itemId: detail.id,
-    name: detail.name,
-    price: detail.price,
-    description: detail.description,
-    imageUrl: detail.imageUrl,
-    modifiers: detail.modifiers,
-    instructionsAllowed: detail.instructionsAllowed,
-  };
-}
-
 /** Full modifiers and options for one requested item. */
-export function itemDetail(item: MenuItem, menu: Menu) {
+export function itemDetail(item: MenuItem, menu: Menu): Detail {
   return {
     menuId: menu.id,
-    id: item.id,
+    itemId: item.id,
     name: item.name,
     price: item.price ?? null,
     description: item.description ?? null,
@@ -137,14 +136,14 @@ export function itemDetail(item: MenuItem, menu: Menu) {
 }
 
 /** Human-readable rendering of an itemDetail(). */
-export function fmtItemDetail(d: ReturnType<typeof itemDetail>): string {
+export function fmtItemDetail(d: Detail): string {
   return [
     `${d.name}  ${formatKnownPrice(d.price)}${d.description ? ` — ${d.description}` : ""}`,
     ...fmtItemModifiers(d),
   ].join("\n");
 }
 
-export function fmtItemModifiers(d: ReturnType<typeof itemDetail>): string[] {
+export function fmtItemModifiers(d: Detail): string[] {
   return d.modifiers.map((mod) => {
     const req = mod.required ? " (required)" : "";
     const opts = mod.options
