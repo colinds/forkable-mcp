@@ -4,6 +4,7 @@ import { registerProfileTool } from "./profile.ts";
 import { registerDeliveryListTool, registerDeliveryStatusTool } from "./deliveries.ts";
 import { registerMenuTool, registerSearchTool, registerRecommendationTool } from "./menus.ts";
 import {
+  registerMealRestrictionsTool,
   registerSetMealTool,
   registerSetAllMealsTool,
   registerRemoveMealTool,
@@ -21,6 +22,7 @@ export function registerAllTools(server: McpServer, writeGate: WriteGate): void 
   registerSearchTool(server);
   registerRecommendationTool(server);
   registerDeliveryStatusTool(server);
+  registerMealRestrictionsTool(server);
   registerSetMealTool(server, writeGate);
   registerSetAllMealsTool(server, writeGate);
   registerRemoveMealTool(server, writeGate);

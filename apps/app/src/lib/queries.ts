@@ -46,7 +46,7 @@ export function createMealQueries(call: CallTool, initial?: InitialView) {
       queryOptions({
         queryKey: ["menus", delivery.deliveryId],
         queryFn: async () =>
-          data(await call("get_menus", { deliveryId: delivery.deliveryId }), menusSchema).menus,
+          data(await call("get_menus", { deliveryId: delivery.deliveryId }), menusSchema),
       }),
     recommendations: (delivery: Delivery, limit?: number) =>
       queryOptions({

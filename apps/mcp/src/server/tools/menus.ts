@@ -13,7 +13,8 @@ import { type McpServer } from "@modelcontextprotocol/server";
 
 import { appResult, errResult } from "@/server/results.ts";
 import { guardRead, APP_TOOL_META } from "@/server/tools/shared.ts";
-import { loadMenuDelivery, loadMenuSummaries, loadDietLabels } from "@/server/order/data.ts";
+import { loadDiets, menuPreferences } from "../order/diets.ts";
+import { loadMenuDelivery, loadMenuSummaries } from "@/server/order/data.ts";
 import { loadMenuIndicators } from "@/server/order/menu-indicators.ts";
 import { isMenuSoldOut } from "@forkable-mcp/shared/menu-availability.ts";
 import {
@@ -41,7 +42,7 @@ export function registerMenuTool(server: McpServer): void {
     },
     async ({ deliveryId, itemId, menuId }) =>
       guardRead(async (client) => {
-        const { delivery: d } = await loadMenuDelivery(client, deliveryId);
+        const { delivery: d, restrictions } = await loadMenuDelivery(client, deliveryId);
         if (!d) return errResult(`Delivery ${deliveryId} not found in your upcoming deliveries.`);
         // Detail mode includes the modifier and option ids needed for set_meal.
         if (itemId != null) {
@@ -58,10 +59,11 @@ export function registerMenuTool(server: McpServer): void {
             menus: [],
           });
         const [diets, indicators] = await Promise.all([
-          loadDietLabels(client),
+          loadDiets(client),
           loadMenuIndicators(client, d, menus),
         ]);
-        const compact = compactMenus(menus, diets, indicators);
+        const prefs = menuPreferences(diets, restrictions);
+        const compact = compactMenus(menus, prefs, indicators);
         const summary = compact
           .map((menu) => {
             const lines = menu.items.map(
@@ -70,7 +72,10 @@ export function registerMenuTool(server: McpServer): void {
             return `${menu.name} (${lines.length} items)${isMenuSoldOut(menu) ? " — sold out" : ""}:\n${lines.join("\n")}`;
           })
           .join("\n\n");
-        return appResult(getMenusResultSchema, summary || "No items.", { menus: compact });
+        return appResult(getMenusResultSchema, summary || "No items.", {
+          menus: compact,
+          savedPreferences: prefs.labels,
+        });
       }),
   );
 }

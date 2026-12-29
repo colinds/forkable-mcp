@@ -8,6 +8,7 @@ export function mealForm(
   detail: Detail,
   replacements: ReplacementTarget[],
   instructions?: string,
+  choices: Record<string, number[]> = {},
 ): OpenAIForm {
   const required: string[] = [];
   const form: OpenAIForm = { type: "object", properties: {}, required };
@@ -27,6 +28,7 @@ export function mealForm(
   }
   for (const modifier of detail.modifiers) {
     const key = `modifier_${modifier.id}`;
+    const selected = choices[modifier.id]?.map(String);
     const min = modifierMinimum(modifier);
     const options = modifier.options.map((option) => ({
       const: String(option.id),
@@ -39,6 +41,7 @@ export function mealForm(
       form.properties[key] = {
         type: "string",
         title: modifier.name.trim(),
+        ...(selected?.length ? { default: selected[0] } : {}),
         oneOf: min ? options : [{ const: "", title: "None" }, ...options],
       };
     } else {
@@ -46,6 +49,7 @@ export function mealForm(
         type: "array",
         title: modifier.name.trim(),
         items: { anyOf: options },
+        ...(selected?.length ? { default: selected } : {}),
         minItems: min,
         ...(modifier.max != null ? { maxItems: modifier.max } : {}),
       };

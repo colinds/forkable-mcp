@@ -3,7 +3,6 @@ import {
   createRoute,
   createRouter,
   createMemoryHistory,
-  defaultStringifySearch,
   redirect,
 } from "@tanstack/react-router";
 import type { QueryClient } from "@tanstack/react-query";
@@ -59,11 +58,7 @@ const meal = createRoute({
       throw new Error(
         "This delivery is not in the requested date range. Refresh to see current deliveries.",
       );
-    if (isPastDelivery(delivery.date))
-      throw redirect({
-        to: "/",
-        search: (previous) => ({ ...previous, deliveryId: delivery.deliveryId }),
-      });
+    if (isPastDelivery(delivery.date)) throw redirect({ to: "/", search: true });
   },
   component: MealEditorPage,
   pendingMs: 150,
@@ -75,13 +70,6 @@ const routeTree = root.addChildren([browse, meal]);
 
 export function createMealRouter(context: RouterContext) {
   const input = context.initial?.input;
-  const { launch } = context.queries;
-  const search = navigationSchema.parse({
-    ...input,
-    view: launch.view,
-    filters: launch.filters,
-    serverSearch: !!input?.query?.trim(),
-  });
   const pathname =
     input?.deliveryId != null && input.menuId != null && input.itemId != null
       ? `/delivery/${input.deliveryId}/menu/${input.menuId}/item/${input.itemId}`
@@ -90,7 +78,7 @@ export function createMealRouter(context: RouterContext) {
     routeTree,
     context,
     history: createMemoryHistory({
-      initialEntries: [`${pathname}${defaultStringifySearch(search)}`],
+      initialEntries: [pathname],
     }),
     defaultPendingMs: 0,
     defaultPendingMinMs: 0,

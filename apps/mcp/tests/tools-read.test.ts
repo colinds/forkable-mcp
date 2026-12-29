@@ -173,7 +173,13 @@ describe("read tool responses", () => {
       if (root === "mealClubsAs") return [{ id: 7, name: "HQ", allowanceType: "daily" }];
       if (root === "myInProgressDeliveryIds") return [];
       if (root === "menus") return [structuredClone(menu)];
-      if (root === "diets") return [{ level: 1, label: "vegetarian" }];
+      if (root === "diets")
+        return [
+          { name: "vegetarian", level: 1, label: "vegetarian", restrictedIngredients: [] },
+          { name: "vegan", level: 0, label: "vegan", restrictedIngredients: [] },
+          { name: "omnivore", level: 3, label: "Omnivore", restrictedIngredients: [] },
+          { name: "dairy_free", level: null, label: "Dairy free", restrictedIngredients: ["milk"] },
+        ];
       if (root === "ingredients")
         return [
           { category: "eggs", ingredients: ["egg"] },
@@ -651,6 +657,66 @@ describe("read tool responses", () => {
       cancellationPending: true,
       rating: null,
     });
+  });
+
+  test("preferences follow the member, include stricter diets and exclude reported restricted ingredients", async () => {
+    let restrictions = ["vegetarian", "dairy_free"];
+    ForkableClient.prototype.gql = (async () => ({
+      myDeliveries: [delivery],
+      me: { id: USER_ID, restrictions },
+    })) as typeof ForkableClient.prototype.gql;
+    const query = ForkableClient.prototype.query;
+    ForkableClient.prototype.query = async function (this: ForkableClient, root, args, selection) {
+      if (root === "me") return { id: USER_ID, restrictions };
+      if (root === "menus") {
+        const copy = structuredClone(menu);
+        const items = copy.sections[0]!.items;
+        const base = items[0]!;
+        items.push(
+          { ...base, id: 21, dietLevel: 0, ingredientTags: [] },
+          { ...base, id: 22, dietLevel: 3, ingredientTags: [] },
+        );
+        return [copy];
+      }
+      return query.call(this, root, args, selection);
+    } as typeof ForkableClient.prototype.query;
+    const excluded = async () => {
+      const result = await handlers.get("get_menus")!({ deliveryId: DELIVERY_ID });
+      const { menus } = menusSchema.parse(result.structuredContent);
+      return menus[0]!.items.filter((i) => i.excludedByPreferences).map((i) => i.itemId);
+    };
+    expect(await excluded()).toEqual([ITEM_ID, 22]);
+    const profile = await handlers.get("get_profile")!({});
+    expect(JSON.stringify(profile.content)).toContain("Dairy free");
+    restrictions = ["vegetarian"];
+    expect(await excluded()).toEqual([22]);
+    restrictions = ["omnivore"];
+    expect(await excluded()).toEqual([]);
+  });
+
+  test("delivery reads restore only owned selections and retain late-order signals", async () => {
+    const copy = structuredClone(delivery);
+    Object.assign(copy, {
+      isReadOnly: true,
+      pastLateOrderDeadline: false,
+      canRequestChanges: true,
+    });
+    Object.assign(copy.orders![0]!.pieces![0]!, { selections: { "3": [4] }, isLateOrder: true });
+    Object.assign(copy.orders![1]!.pieces![0]!, { userId: 99, selections: { "3": [999] } });
+    ForkableClient.prototype.gql = (async () => ({
+      myDeliveries: [copy],
+      me: { id: USER_ID },
+    })) as typeof ForkableClient.prototype.gql;
+    const listed = await handlers.get("list_deliveries")!({});
+    const [day] = deliveriesSchema.parse(listed.structuredContent).deliveries;
+    expect(day?.meals).toMatchObject([{ selections: { "3": [4] }, isLateOrder: true }]);
+    const status = await handlers.get("get_delivery_status")!({ deliveryId: DELIVERY_ID });
+    expect(deliveryStatusSchema.parse(status.structuredContent).status).toMatchObject({
+      isReadOnly: true,
+      pastLateOrderDeadline: false,
+      canRequestChanges: true,
+    });
+    expect(JSON.stringify([listed, status])).not.toContain("999");
   });
 
   test("menu reads omit member data and only fetch options for requested available menus", async () => {

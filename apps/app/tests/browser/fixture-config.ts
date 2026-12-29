@@ -2,11 +2,16 @@ import { z } from "zod";
 import { browserInputSchema } from "@forkable-mcp/shared/contracts/browser.ts";
 
 const fixtureConfigSchema = z.object({
+  viewState: z.enum(["enabled", "readOnly", "reject"]).optional(),
   launch: browserInputSchema.strict().optional(),
   deliveryScenario: z
     .enum(["default", "dates", "date-statuses", "reordered", "empty", "historical", "no-meals"])
     .default("default"),
   menus: z.enum(["default", "restaurants"]).default("default"),
+  personalized: z.boolean().optional(),
+  savedChoices: z.boolean().optional(),
+  late: z.enum(["open", "closed"]).optional(),
+  dietCheck: z.enum(["conflict", "unavailable", "slow"]).optional(),
   soldOut: z.boolean().default(false),
   menuRead: z
     .object({ deliveryId: z.number().int().positive(), response: z.enum(["held", "error-once"]) })

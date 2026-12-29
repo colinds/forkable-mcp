@@ -42,6 +42,19 @@ export function data<T>(result: ToolResult, schema: z.ZodType<T>): T {
   return parsed.data;
 }
 
+export function modifierProblem(detail: Detail, choices: Record<string, number[]>) {
+  for (const mod of detail.modifiers) {
+    const count = choices[mod.id]?.length ?? 0;
+    const min = modifierMinimum(mod);
+    if (count < min || (mod.max != null && count > mod.max))
+      return `Choose ${min}${mod.max == null ? " or more" : `–${mod.max}`} options for ${mod.name}.`;
+  }
+}
+
+export function mealModifiers(detail: Detail, choices: Record<string, number[]>) {
+  return detail.modifiers.map((mod) => ({ modifier: mod.id, options: choices[mod.id] ?? [] }));
+}
+
 export function selectionArgs(
   delivery: Delivery,
   detail: Detail,
@@ -51,14 +64,8 @@ export function selectionArgs(
 ): SetMealInput {
   const target = delivery.meals.find((m) => String(m.pieceId) === source);
   if ((delivery.meals.length || source) && !target) throw new Error("Choose the meal to replace.");
-  for (const mod of detail.modifiers) {
-    const count = choices[mod.id]?.length ?? 0;
-    const min = modifierMinimum(mod);
-    if (count < min || (mod.max != null && count > mod.max))
-      throw new Error(
-        `Choose ${min}${mod.max == null ? " or more" : `–${mod.max}`} options for ${mod.name}.`,
-      );
-  }
+  const violation = modifierProblem(detail, choices);
+  if (violation) throw new Error(violation);
   return {
     deliveryId: delivery.deliveryId,
     menuId: detail.menuId,
@@ -66,10 +73,7 @@ export function selectionArgs(
     ...(target
       ? { mode: "set" as const, sourcePieceId: target.pieceId }
       : { mode: "add" as const }),
-    modifiers: detail.modifiers.map((mod) => ({
-      modifier: mod.id,
-      options: choices[mod.id] ?? [],
-    })),
+    modifiers: mealModifiers(detail, choices),
     ...(detail.instructionsAllowed && instructions !== undefined ? { instructions } : {}),
   };
 }

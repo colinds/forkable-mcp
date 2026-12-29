@@ -91,7 +91,17 @@ export const removeMealInputSchema = z.object({
 });
 export type RemoveMealInput = z.infer<typeof removeMealInputSchema>;
 
+export const mealRestrictionsInputSchema = setMealInputSchema
+  .pick({
+    deliveryId: true,
+    menuId: true,
+    itemId: true,
+    modifiers: true,
+  })
+  .required();
+
 export interface BrowserToolInputs {
+  get_meal_restrictions: z.infer<typeof mealRestrictionsInputSchema>;
   search_items: z.infer<typeof searchItemsInputSchema>;
   list_deliveries: z.infer<typeof listDeliveriesInputSchema>;
   get_menus: z.infer<typeof getMenusInputSchema>;

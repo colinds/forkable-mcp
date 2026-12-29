@@ -1,11 +1,9 @@
 import { browserInputSchema } from "@forkable-mcp/shared/contracts/browser.ts";
 import { setMealInputSchema } from "@forkable-mcp/shared/contracts/inputs.ts";
-import { z } from "zod";
 
 export const MEAL_PATH = "/delivery/$deliveryId/menu/$menuId/item/$itemId";
-export const navigationSchema = browserInputSchema.omit({ menuId: true, itemId: true }).extend({
+export const navigationSchema = browserInputSchema.pick({ view: true }).extend({
   sourcePieceId: setMealInputSchema.shape.sourcePieceId,
-  serverSearch: z.boolean().optional(),
 });
 export const mealIdentitySchema = setMealInputSchema.pick({
   deliveryId: true,

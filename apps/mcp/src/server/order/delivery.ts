@@ -1,3 +1,4 @@
+import { orderingNotice } from "@forkable-mcp/shared/ordering.ts";
 import { type Delivery as PublicDelivery } from "@forkable-mcp/shared/contracts/meals.ts";
 import { ownedOrders } from "@/server/order/guards.ts";
 import { dollarsToCents, summarizeFulfillment, ratingDetails } from "@/server/order/status.ts";
@@ -55,6 +56,14 @@ function deliveryTag(d: Delivery): string {
   return bits.length ? `  ${bits.join(" · ")}` : "";
 }
 
+export function orderingFields(d: Delivery) {
+  return {
+    ...(d.isReadOnly != null && { isReadOnly: d.isReadOnly }),
+    ...(d.pastLateOrderDeadline != null && { pastLateOrderDeadline: d.pastLateOrderDeadline }),
+    ...(d.canRequestChanges != null && { canRequestChanges: d.canRequestChanges }),
+  };
+}
+
 /** Project the same owned orders into both list representations. */
 export function deliveryListEntry(d: Delivery, inFlight?: Set<number>, userId?: number) {
   const orders = ownedOrders(d, userId);
@@ -81,11 +90,13 @@ export function deliveryListEntry(d: Delivery, inFlight?: Set<number>, userId?: 
   if (inFlight?.has(d.id) && !d.simpleState) status = `${status} · in flight`;
   const due = d.userReceipt?.due;
   const reportedDue = typeof due === "number" ? `  reported due ${formatMoney(due)}` : "";
+  const deadline = orderingNotice(d);
   const text =
     `#${d.id}  ${formatDay(d.forDeliveryAt)}${deliveryTag(d)}  [${status}]${reportedDue}\n` +
-    `    ${picked}${alsoHere}${arrivalNote(d, summary, trackingUrl)}\n`;
+    `    ${picked}${alsoHere}${arrivalNote(d, summary, trackingUrl)}${deadline ? "\n    " + deadline : ""}\n`;
   const delivery: PublicDelivery = {
     deliveryId: d.id,
+    ...orderingFields(d),
     date: formatDate(d.forDeliveryAt),
     service: windowName(d) || null,
     club: d.club?.name ?? null,
@@ -107,6 +118,8 @@ export function deliveryListEntry(d: Delivery, inFlight?: Set<number>, userId?: 
         cancellationPending: cancellationPending(p),
         rating: ratingDetails(p.userRating),
       };
+      if (p.selections != null) meal.selections = p.selections;
+      if (p.isLateOrder != null) meal.isLateOrder = p.isLateOrder;
       if (p.instructions != null) meal.instructions = p.instructions;
       if (p.isLateSwappable === true) meal.canSwapAtCapacity = true;
       return meal;

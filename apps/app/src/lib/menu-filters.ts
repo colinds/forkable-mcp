@@ -56,6 +56,7 @@ export function visibleMeals(
   query: string,
   filters: MenuFilters,
   searchMatches?: SearchMatch[],
+  usePreferences = false,
 ) {
   let index = indexes.get(menus);
   if (index?.recommendations !== recommendations) {
@@ -70,6 +71,7 @@ export function visibleMeals(
   return index.rows
     .filter(
       ({ key, menu, item, rank, text }) =>
+        (!usePreferences || !item.excludedByPreferences) &&
         (filters.restaurantId == null ||
           (restaurant != null && restaurantKey(menu.name) === restaurantKey(restaurant.name))) &&
         (!filters.diet || item.diet === filters.diet) &&
@@ -107,6 +109,7 @@ export function menuView({
   query,
   filters,
   searchMatches,
+  usePreferences,
   layout = query.trim() ? "results" : "restaurants",
 }: {
   menus: Menu[];
@@ -114,9 +117,10 @@ export function menuView({
   query: string;
   filters: MenuFilters;
   searchMatches?: SearchMatch[];
+  usePreferences?: boolean;
   layout?: "results" | "restaurants";
 }) {
-  const items = visibleMeals(menus, recommendations, query, filters, searchMatches);
+  const items = visibleMeals(menus, recommendations, query, filters, searchMatches, usePreferences);
   const restaurants = layout === "results" && query.trim() ? [] : restaurantGroups(menus, items);
   return {
     items,
