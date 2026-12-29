@@ -9,13 +9,7 @@ import {
   type Delivery,
 } from "@forkable-mcp/shared/contracts/meals.ts";
 import { data, type CallTool } from "./tools.ts";
-import {
-  initialData,
-  initialRange,
-  initialLaunch,
-  isPastDelivery,
-  type InitialView,
-} from "./initial-view.ts";
+import { initialLaunch, type InitialView } from "./initial-view.ts";
 
 export function createQueryClient() {
   return new QueryClient({
@@ -38,55 +32,36 @@ function sortDeliveries(deliveries: Delivery[]) {
 }
 
 export function createMealQueries(call: CallTool, initial?: InitialView) {
-  const seed = initialData(initial);
-  const seededAt = Date.now();
-  const range = initialRange(initial);
-  const initialId = initial?.input.deliveryId ?? seed.status?.deliveryId;
-  function seedForDelivery<T>(delivery: Delivery, values: T[] | undefined): T[] | undefined {
-    if (isPastDelivery(delivery.date)) return [];
-    if (initialId === delivery.deliveryId) return values;
-    return undefined;
-  }
+  const { from, to } = initial?.input ?? {};
+  const range = { from, to };
   return {
-    seed,
     launch: initialLaunch(initial),
     deliveries: () =>
       queryOptions({
-        initialDataUpdatedAt: seededAt,
         queryKey: ["deliveries", range],
         queryFn: async () =>
           sortDeliveries(data(await call("list_deliveries", range), deliveriesSchema).deliveries),
-        initialData: seed.deliveries ? sortDeliveries(seed.deliveries) : undefined,
       }),
     menus: (delivery: Delivery) =>
       queryOptions({
-        initialDataUpdatedAt: seededAt,
         queryKey: ["menus", delivery.deliveryId],
         queryFn: async () =>
-          isPastDelivery(delivery.date)
-            ? []
-            : data(await call("get_menus", { deliveryId: delivery.deliveryId }), menusSchema).menus,
-        initialData: seedForDelivery(delivery, seed.menus),
+          data(await call("get_menus", { deliveryId: delivery.deliveryId }), menusSchema).menus,
       }),
     recommendations: (delivery: Delivery, limit?: number) =>
       queryOptions({
-        initialDataUpdatedAt: seededAt,
         queryKey: ["recommendations", delivery.deliveryId, limit],
         queryFn: async () =>
-          isPastDelivery(delivery.date)
-            ? []
-            : data(
-                await call("recommend_meals", {
-                  deliveryId: delivery.deliveryId,
-                  ...(limit != null ? { limit } : {}),
-                }),
-                recommendationsSchema,
-              ).recommendations,
-        initialData: seedForDelivery(delivery, seed.recommendations),
+          data(
+            await call("recommend_meals", {
+              deliveryId: delivery.deliveryId,
+              ...(limit != null ? { limit } : {}),
+            }),
+            recommendationsSchema,
+          ).recommendations,
       }),
     status: (delivery: Delivery) =>
       queryOptions({
-        initialDataUpdatedAt: seededAt,
         queryKey: ["status", delivery.deliveryId, delivery.date],
         queryFn: async () =>
           data(
@@ -97,28 +72,17 @@ export function createMealQueries(call: CallTool, initial?: InitialView) {
             }),
             deliveryStatusSchema,
           ).status,
-        initialData: seed.status?.deliveryId === delivery.deliveryId ? seed.status : undefined,
       }),
     detail: (identity: { deliveryId: number; menuId: number; itemId: number }) =>
       queryOptions({
-        initialDataUpdatedAt: seededAt,
         queryKey: ["meal", identity.deliveryId, identity.menuId, identity.itemId],
         queryFn: async () => data(await call("get_menus", identity), itemDetailSchema).item,
-        initialData:
-          initialId === identity.deliveryId &&
-          seed.item?.menuId === identity.menuId &&
-          seed.item.itemId === identity.itemId
-            ? seed.item
-            : undefined,
       }),
     search: (deliveryId: number, query: string) =>
       queryOptions({
-        initialDataUpdatedAt: seededAt,
         queryKey: ["search", deliveryId, query],
         queryFn: async () =>
           data(await call("search_items", { deliveryId, query }), searchResultsSchema).items,
-        initialData:
-          initialId === deliveryId && initial?.input.query === query ? seed.searchItems : undefined,
       }),
   };
 }

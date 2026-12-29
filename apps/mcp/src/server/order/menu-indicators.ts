@@ -5,7 +5,7 @@ import {
 import type { z } from "zod";
 import type { ForkableClient } from "../net/client.ts";
 import { ReauthRequiredError } from "../net/errors.ts";
-import type { Delivery, Menu } from "./types.ts";
+import type { Delivery, MenuSummary } from "./types.ts";
 
 export interface IngredientGroup {
   category: string;
@@ -26,7 +26,7 @@ async function optionalRead<T>(read: Promise<T>, fallback: T): Promise<T> {
 export async function loadMenuIndicators(
   client: Pick<ForkableClient, "query">,
   delivery: Delivery,
-  menus: Menu[],
+  menus: MenuSummary[],
 ) {
   const date = delivery.forDeliveryAt?.slice(0, 10);
   const venueIds = [...new Set(menus.flatMap((menu) => (menu.venue ? [menu.venue.id] : [])))];

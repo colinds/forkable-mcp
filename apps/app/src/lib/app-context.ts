@@ -1,14 +1,14 @@
 import { createContext, useContext } from "react";
 import type { QueryClient } from "@tanstack/react-query";
 import type { McpUiDisplayMode } from "@modelcontextprotocol/ext-apps";
-import type { MealBrowserHost } from "@/app/hooks/use-meal-browser.ts";
+import type { WriteDraft } from "./chat-draft.ts";
 import type { InitialView } from "./initial-view.ts";
 import type { MealQueries } from "./queries.ts";
 import type { UpdateContext } from "./model-context.ts";
-import type { OpenLink } from "./tools.ts";
+import type { OpenLink, CallTool } from "./tools.ts";
 
 export interface MealAppProps {
-  host: MealBrowserHost;
+  host: { callTool: CallTool; createDraft?: WriteDraft };
   initial?: InitialView;
   displayMode?: McpUiDisplayMode;
   expand?: () => Promise<void>;

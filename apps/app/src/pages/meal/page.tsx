@@ -1,4 +1,4 @@
-import { Suspense, useState } from "react";
+import { useState } from "react";
 import { MealDraftContext } from "@/app/lib/meal-draft-context.ts";
 import type { MealDraftValues } from "@/app/lib/editor-types.ts";
 import { useEditorContext } from "@/app/lib/editor-context.ts";
@@ -13,7 +13,9 @@ import { MealEditorOptions } from "./options.tsx";
 export function MealEditorPage() {
   const [draft, setDraft] = useState<MealDraftValues>();
   const { browser, inline, backLabel } = useEditorContext();
-  const { selectedMeal, delivery, busy, pendingAction, needsRefresh } = browser.state;
+  const { detail, detailError, selectedMeal, delivery, busy, pendingAction, needsRefresh } =
+    browser.state;
+  if (!detail && detailError) throw detailError;
   const locked = (busy && pendingAction !== "loading") || needsRefresh;
   return (
     <MealDraftContext value={{ draft, setDraft }}>
@@ -36,9 +38,7 @@ export function MealEditorPage() {
           ) : (
             <MealSummaryLoading />
           )}
-          <Suspense fallback={<MealOptionsLoading />}>
-            <MealEditorOptions />
-          </Suspense>
+          {detail ? <MealEditorOptions meal={detail} /> : <MealOptionsLoading />}
         </MealDetailLayout>
       </MealFrame>
     </MealDraftContext>

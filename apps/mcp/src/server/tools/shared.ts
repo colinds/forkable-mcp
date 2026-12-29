@@ -37,13 +37,19 @@ async function tryEnvRelogin(): Promise<boolean> {
   }
 }
 
+/** Only opt in for data tools whose queries are independent of write planning. */
+export function guardRead(fn: (client: ForkableClient) => Promise<CallToolResult>) {
+  return guard(fn, true);
+}
+
 /** Run a tool body with a live client + session, mapping ReauthRequiredError to a friendly result. */
 export async function guard<T extends CallToolResult | InputRequiredResult>(
   fn: (client: ForkableClient, session: SessionRecord) => Promise<T>,
+  shareReads = false,
 ): Promise<T | CallToolResult> {
   const run = async (): Promise<T> => {
     const session = await requireSession();
-    return fn(new ForkableClient({ session }), session);
+    return fn(new ForkableClient({ session, shareReads }), session);
   };
   try {
     return await run();

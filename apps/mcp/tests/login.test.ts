@@ -33,7 +33,9 @@ describe("loginWithPassword", () => {
       delegationSessionId: "delegated-session",
     });
     let csrf = 0;
+    const deadlines: (AbortSignal | null | undefined)[] = [];
     const fetchImpl: FetchImpl = async (url, init) => {
+      deadlines.push(init?.signal);
       const body = init?.body ? JSON.parse(init.body as string) : {};
       if (url.endsWith("/public/graphql")) {
         expect(body.query).toContain("identities");
@@ -51,6 +53,8 @@ describe("loginWithPassword", () => {
       });
     };
     const { me } = await loginWithPassword({ email: "  ME@x.com ", password: "pw" }, fetchImpl);
+    expect(new Set(deadlines).size).toBe(deadlines.length);
+    for (const signal of deadlines) expect(signal).toBeInstanceOf(AbortSignal);
     expect(me.id).toBe(42);
     const s = await readSession();
     expect(s?.meta?.userId).toBe(42);
@@ -66,8 +70,12 @@ describe("loginWithPassword", () => {
     });
     const { session } = await ingestCredentials(
       { cookie: "_easyorder_session=new", csrf: "csrf" },
-      async () =>
-        res(200, { data: { me: { id: 7, email: "new@example.com", fullName: "New User" } } }),
+      async (_, init) => {
+        expect(init?.signal).toBeInstanceOf(AbortSignal);
+        return res(200, {
+          data: { me: { id: 7, email: "new@example.com", fullName: "New User" } },
+        });
+      },
     );
 
     expect(session.delegationSessionId).toBeNull();

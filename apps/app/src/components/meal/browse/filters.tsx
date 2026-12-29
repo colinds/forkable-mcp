@@ -3,12 +3,7 @@ import { IconButton } from "@/app/components/icon-button.tsx";
 import { Button } from "@/app/components/button.tsx";
 import { useRef, useState, useMemo } from "react";
 import type { Menu } from "@forkable-mcp/shared/contracts/meals.ts";
-import {
-  activeFilterCount,
-  defaultFilters,
-  restaurantMenus,
-  type MenuFilters,
-} from "@/app/lib/menu-filters.ts";
+import { activeFilterCount, restaurantMenus, type MenuFilters } from "@/app/lib/menu-filters.ts";
 
 export function MealFilters({
   menus,
@@ -22,7 +17,7 @@ export function MealFilters({
   menus: Menu[];
   value: MenuFilters;
   query: string;
-  onQueryChange: (query: string) => void;
+  onQueryChange: (query: string, submitted?: boolean) => void;
   busy: boolean;
   onChange: (filters: MenuFilters) => void;
   onClear: () => void;
@@ -43,7 +38,14 @@ export function MealFilters({
   return (
     <div className="menu-controls">
       <div className="search-toolbar">
-        <div className="meal-search">
+        <form
+          className="meal-search"
+          role="search"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!busy && query.trim()) onQueryChange(query.trim(), true);
+          }}
+        >
           <Search aria-hidden="true" />
           <input
             ref={search}
@@ -68,7 +70,7 @@ export function MealFilters({
               }}
             />
           )}
-        </div>
+        </form>
         <Button
           className="filter-toggle"
           aria-expanded={expanded}
@@ -166,12 +168,7 @@ export function MealFilters({
               />
               Recommended only
             </label>
-            <Button
-              onClick={() => {
-                onChange(defaultFilters);
-                onClear();
-              }}
-            >
+            <Button onClick={onClear}>
               <RotateCcw aria-hidden="true" />
               Clear search and filters
             </Button>

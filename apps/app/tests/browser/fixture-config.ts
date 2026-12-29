@@ -2,21 +2,9 @@ import { z } from "zod";
 import { browserInputSchema } from "@forkable-mcp/shared/contracts/browser.ts";
 
 const fixtureConfigSchema = z.object({
-  launch: z
-    .object({
-      name: z.enum([
-        "open_forkable",
-        "list_deliveries",
-        "get_delivery_status",
-        "get_menus",
-        "recommend_meals",
-        "search_items",
-      ]),
-      arguments: browserInputSchema.strict().default({}),
-    })
-    .optional(),
+  launch: browserInputSchema.strict().optional(),
   deliveryScenario: z
-    .enum(["default", "dates", "date-statuses", "empty", "historical", "no-meals"])
+    .enum(["default", "dates", "date-statuses", "reordered", "empty", "historical", "no-meals"])
     .default("default"),
   menus: z.enum(["default", "restaurants"]).default("default"),
   soldOut: z.boolean().default(false),
@@ -59,12 +47,23 @@ const fixtureConfigSchema = z.object({
   readError: z.boolean().default(false),
   auxiliaryReads: z.enum(["normal", "held", "error"]).default("normal"),
   details: z.enum(["normal", "held", "error-once"]).default("normal"),
-  refreshFailure: z.enum(["list", "search"]).optional(),
+  refreshFailure: z.enum(["list", "search", "menus"]).optional(),
   write: z
     .object({
       outcome: z
-        .enum(["executed", "unknown", "rejected", "expired", "blocked"])
+        .enum([
+          "executed",
+          "unknown",
+          "rejected",
+          "expired",
+          "blocked",
+          "new-preview",
+          "reauth",
+          "planning-error",
+        ])
         .default("executed"),
+      warning: z.string().optional(),
+      totalCents: z.number().int().nullable().optional(),
       delayMs: z.number().nonnegative().default(0),
     })
     .default({ outcome: "executed", delayMs: 0 }),

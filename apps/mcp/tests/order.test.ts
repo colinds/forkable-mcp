@@ -1,16 +1,10 @@
 import { addDaysLocal, isCalendarDate } from "@forkable-mcp/shared/dates.ts";
 import { expect, test, describe } from "bun:test";
 import { buildSelectionsHash, resolveItemModifiers } from "@/server/order/selections.ts";
-import { compactItemDetail, itemDetail } from "@/server/order/menu.ts";
+import { itemDetail } from "@/server/order/menu.ts";
 import { selectedMealTotal } from "@forkable-mcp/shared/meal-options.ts";
 import { mealForm } from "@/server/forms/meal.ts";
-import {
-  evaluateGuards,
-  blockers,
-  ownedOrders,
-  allPieces,
-  ownPieces,
-} from "@/server/order/guards.ts";
+import { evaluateGuards, blockers, ownedOrders, ownPieces } from "@/server/order/guards.ts";
 import { deliveryStatus, formatDeliveryStatus } from "@/server/order/status.ts";
 import {
   formatMoney,
@@ -23,7 +17,8 @@ import {
   groupSuffix,
   pieceBadges,
 } from "@/server/order/format.ts";
-import { fmtDelivery, compactDelivery } from "@/server/order/delivery.ts";
+import { deliveryListEntry } from "@/server/order/delivery.ts";
+
 import { deliveryRange } from "@/server/order/data.ts";
 import {
   type Menu,
@@ -31,6 +26,11 @@ import {
   type MenuModifier,
   type Delivery,
 } from "@/server/order/types.ts";
+
+const fmtDelivery = (...args: Parameters<typeof deliveryListEntry>) =>
+  deliveryListEntry(...args).text;
+const compactDelivery = (...args: Parameters<typeof deliveryListEntry>) =>
+  deliveryListEntry(...args).delivery;
 
 test("display, draft and form option prices match ordering's option-set fallback", () => {
   const meal: MenuItem = {
@@ -53,7 +53,7 @@ test("display, draft and form option prices match ordering's option-set fallback
     ],
   };
   const menu: Menu = { id: 10, sections: [{ items: [meal] }], optionSets: [{ id: 3, price: 1 }] };
-  const detail = compactItemDetail(itemDetail(meal, menu));
+  const detail = itemDetail(meal, menu);
   expect(detail.modifiers[0]!.options.map((option) => option.price)).toEqual([1, 0, 2]);
   for (const optionId of [4, 5, 6]) {
     const built = buildSelectionsHash({
@@ -362,7 +362,7 @@ const myPiece = {
   price: 18.99,
 };
 
-describe("ownedOrders / allPieces", () => {
+describe("owned orders and pieces", () => {
   const ME = 501;
   const shared: Delivery = {
     id: 1,
@@ -381,7 +381,7 @@ describe("ownedOrders / allPieces", () => {
       ownPieces({ ...shared, orders: shared.orders!.toReversed() }, ME).map((piece) => piece.id),
     ).toEqual(["also-mine", "mine"]);
     expect(ownedOrders({ id: 1 }, ME)).toEqual([]);
-    expect(allPieces(shared)).toHaveLength(4);
+    expect(fmtDelivery(shared, undefined, ME)).toContain("+2 other meals");
   });
 
   test("missing identity never claims another member's meal or rating", () => {

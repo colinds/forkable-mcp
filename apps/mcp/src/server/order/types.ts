@@ -18,7 +18,7 @@ export interface MenuModifier {
   options: MenuOption[];
 }
 
-export interface MenuItem {
+export interface MenuItem<Modifier = MenuModifier> {
   id: number;
   menuId: number;
   name: string;
@@ -28,19 +28,21 @@ export interface MenuItem {
   dietLevel?: number;
   ingredientTags?: string[];
   modifierIds?: number[];
-  modifiers?: MenuModifier[];
+  modifiers?: Modifier[];
 }
 
-export interface Menu {
+export interface Menu<Modifier = MenuModifier> {
   id: number;
   name?: string;
   displayName?: string;
   venue?: { id: number; capacity?: number | null };
-  sections: { items: MenuItem[] }[];
+  sections: { items: MenuItem<Modifier>[] }[];
   /** Option price fallback, in dollars. */
   optionSets?: { id: number; price?: number | null }[];
   disableSpecialInstructions?: boolean;
 }
+
+export type MenuSummary = Menu<Pick<MenuModifier, "id">>;
 
 /** A rating record can exist before the first score is submitted. */
 export interface UserRating {

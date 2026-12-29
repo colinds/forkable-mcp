@@ -83,7 +83,7 @@ function rangeOf(start?: string | null, end?: string | null, tz?: string | null)
   return `${left}–${last[0]} ${last[1]}${tz ? ` ${tz}` : ""}`;
 }
 
-function dollarsToCents(value: number | null | undefined): number | null {
+export function dollarsToCents(value: number | null | undefined): number | null {
   return typeof value === "number" && Number.isFinite(value) ? Math.round(value * 100) : null;
 }
 
@@ -142,13 +142,23 @@ function orderStatus({ order }: OwnOrder): OwnedOrderStatus {
   };
 }
 
+export function summarizeFulfillment(d: Delivery, owned: OwnOrder[]) {
+  const orders = owned.map(orderStatus);
+  return {
+    orders,
+    fulfillment: aggregateFulfillment(orders, d),
+    delayed: orders.some((order) => order.fulfillment === "delayed"),
+  };
+}
+
 export function deliveryStatus(
   d: Delivery,
   userId?: number,
   now: Date = new Date(),
 ): DeliveryStatus {
   const owned = ownedOrders(d, userId);
-  const orders = owned.map(orderStatus);
+  const summary = summarizeFulfillment(d, owned);
+  const { orders } = summary;
   const timezone = d.club?.market?.timezone ?? null;
   const zoneSource = orders.find((order) => order.etaStart)?.etaStart;
   const zoneLabel = orders.find((order) => order.etaShortTz)?.etaShortTz;
@@ -163,9 +173,7 @@ export function deliveryStatus(
     id: d.id,
     date: formatDate(d.forDeliveryAt),
     day: formatDay(d.forDeliveryAt),
-    fulfillment: aggregateFulfillment(orders, d),
-    delayed: orders.some((order) => order.fulfillment === "delayed"),
-    orders,
+    ...summary,
     meal: owned.flatMap(({ order, pieces }) =>
       pieces.map((piece) => ({
         pieceId: piece.id,

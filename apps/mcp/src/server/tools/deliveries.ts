@@ -8,7 +8,7 @@ import { type McpServer } from "@modelcontextprotocol/server";
 import { deliveryStatus, formatDeliveryStatus } from "@/server/order/status.ts";
 
 import { appResult, errResult } from "@/server/results.ts";
-import { guard, APP_TOOL_META } from "@/server/tools/shared.ts";
+import { guardRead, APP_TOOL_META } from "@/server/tools/shared.ts";
 import {
   DELIVERY_SEL,
   DELIVERY_DETAIL_SEL,
@@ -18,7 +18,7 @@ import {
   loadDeliveries,
   findDelivery,
 } from "@/server/order/data.ts";
-import { fmtDelivery, compactDelivery } from "@/server/order/delivery.ts";
+import { deliveryListEntry } from "@/server/order/delivery.ts";
 
 export function registerDeliveryListTool(server: McpServer): void {
   server.registerTool(
@@ -34,7 +34,7 @@ export function registerDeliveryListTool(server: McpServer): void {
       annotations: { readOnlyHint: true, openWorldHint: true },
     },
     async (args) =>
-      guard(async (client) => {
+      guardRead(async (client) => {
         // Validate after defaults so a past `to` without `from` cannot invert the range.
         const w = deliveryRange(args.from, args.to);
         if (w.to < w.from)
@@ -52,13 +52,10 @@ export function registerDeliveryListTool(server: McpServer): void {
           return appResult(deliveriesSchema, `No deliveries between ${w.from} and ${w.to}.`, {
             deliveries: [],
           });
-        return appResult(
-          deliveriesSchema,
-          deliveries.map((d) => fmtDelivery(d, inFlight, userId)).join("\n\n"),
-          {
-            deliveries: deliveries.map((d) => compactDelivery(d, inFlight, userId)),
-          },
-        );
+        const entries = deliveries.map((d) => deliveryListEntry(d, inFlight, userId));
+        return appResult(deliveriesSchema, entries.map((entry) => entry.text).join("\n\n"), {
+          deliveries: entries.map((entry) => entry.delivery),
+        });
       }),
   );
 }
@@ -76,7 +73,7 @@ export function registerDeliveryStatusTool(server: McpServer): void {
       annotations: { readOnlyHint: true, openWorldHint: true },
     },
     async ({ deliveryId, from, to }) =>
-      guard(async (client) => {
+      guardRead(async (client) => {
         // The default includes recent completed deliveries and the forward horizon.
         const since = from ?? dateOffsetLocal(-14);
         if (to && to < since)

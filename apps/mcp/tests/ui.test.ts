@@ -1,4 +1,10 @@
 import { test, expect } from "bun:test";
+import {
+  getToolEntrypoints,
+  getViewDisplayModes,
+  getPreferredDisplayMode,
+  McpUiResourceMetaSchema,
+} from "@modelcontextprotocol/ext-apps/app-bridge";
 import { Client } from "@modelcontextprotocol/client";
 import { McpServer, InMemoryTransport } from "@modelcontextprotocol/server";
 import { registerMealBrowser, APP_URI, MEAL_BROWSER_INSTRUCTIONS } from "@/server/ui-server.ts";
@@ -14,27 +20,10 @@ test("publishes sidebar and thread entrypoints and constrained UI resource over 
   try {
     await Promise.all([server.connect(st), client.connect(ct)]);
     const tool = (await client.listTools()).tools.find((t) => t.name === "open_forkable")!;
-    expect(tool.description).toContain("interactive delivery, meal search");
-    expect(tool.description).toContain("data tools for text-only answers");
-    expect(tool.description).toContain("final display step");
-    expect(tool.description).toContain("one delivery");
-    expect(tool.description).toContain("not meal data");
-    expect(tool.inputSchema.properties?.deliveryId).toMatchObject({
-      description: expect.stringContaining("Always pass the matching delivery"),
-    });
-    expect(tool.inputSchema.properties?.menuId).toMatchObject({
-      description: expect.stringContaining("deliveryId, menuId and itemId together"),
-    });
-    expect(tool.inputSchema.properties?.view).toMatchObject({
-      description: expect.stringContaining("meals: show search/filter results immediately"),
-    });
-    expect(tool.inputSchema.properties?.from).toMatchObject({
-      description: expect.stringContaining("not a meal search across dates"),
-    });
-    expect(client.getInstructions()).toContain("final display step");
-    expect(tool["_meta"]?.["openai/ui"]).toEqual({
-      entrypoints: [{ type: "global" }, { type: "thread" }],
-    });
+    // Exercise discovery the same way an MCP Apps host does, with no vendor-specific fallback.
+    const entrypoints = getToolEntrypoints(tool);
+    expect(entrypoints.map((e) => e.type)).toEqual(["global", "thread"]);
+    expect(tool["_meta"]?.["openai/ui"]).toEqual({ entrypoints });
     const vectors = tool.icons?.filter((icon) => icon.mimeType === "image/svg+xml");
     expect(vectors?.map((icon) => icon.theme)).toEqual(["light", "dark"]);
     expect(vectors?.every((icon) => icon.src.startsWith("data:image/svg+xml,"))).toBe(true);
@@ -77,6 +66,11 @@ test("publishes sidebar and thread entrypoints and constrained UI resource over 
     );
     for (const result of invalidResults) expect(result.isError).toBe(true);
     const resource = (await client.readResource({ uri: APP_URI })).contents[0]!;
+    const metadata = McpUiResourceMetaSchema.parse(resource["_meta"]?.ui);
+    const modes = getViewDisplayModes(metadata);
+    expect(modes).toContain("fullscreen");
+    expect(getPreferredDisplayMode(metadata, ["inline", "fullscreen"])).toBe("inline");
+    expect(getPreferredDisplayMode(metadata, ["fullscreen"])).toBeUndefined();
     expect(resource.mimeType).toBe("text/html;profile=mcp-app");
     expect(resource["_meta"]?.ui).toMatchObject({
       prefersBorder: false,

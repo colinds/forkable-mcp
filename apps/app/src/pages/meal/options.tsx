@@ -3,21 +3,17 @@ import { useMealEditor } from "@/app/hooks/use-meal-editor.ts";
 import { useModelContext } from "@/app/hooks/use-model-context.ts";
 import { MealOptions } from "@/app/components/meal/editor/options.tsx";
 import { useMealApp } from "@/app/lib/app-context.ts";
-import { useSuspenseQuery } from "@tanstack/react-query";
-import { useParams } from "@tanstack/react-router";
-import { MEAL_PATH } from "@/app/lib/navigation.ts";
+import type { Detail } from "@forkable-mcp/shared/contracts/meals.ts";
 
-export function MealEditorOptions() {
+export function MealEditorOptions({ meal }: { meal: Detail }) {
   const { browser, inline, view, presentation } = useEditorContext();
-  const { queries, updateContext } = useMealApp();
-  const params = useParams({ from: MEAL_PATH });
-  const { data: meal } = useSuspenseQuery(queries.detail(params));
+  const { updateContext } = useMealApp();
   const editor = useMealEditor(browser, meal);
   const { busy } = editor.state;
   const contextFailed = useModelContext(
     { ...editor.state, presentation },
     inline ? { ...view, ordered: [] } : view,
-    browser.state.deliveriesLoaded && !busy ? updateContext : undefined,
+    !busy ? updateContext : undefined,
   );
   return (
     <MealOptions browser={editor}>

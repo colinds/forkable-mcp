@@ -2,7 +2,7 @@ import { MessageSquare } from "lucide-react";
 import { modifierMinimum, MEAL_INSTRUCTIONS_LIMIT } from "@forkable-mcp/shared/meal-options.ts";
 import { money } from "@forkable-mcp/shared/currency.ts";
 import { Button } from "@/app/components/button.tsx";
-import type { MealEditorController } from "@/app/hooks/use-meal-browser.ts";
+import type { MealEditorController } from "@/app/hooks/use-meal-editor.ts";
 import type { ReactNode } from "react";
 import { MealSkipAction } from "./skip-action.tsx";
 

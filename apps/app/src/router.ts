@@ -26,7 +26,6 @@ interface RouterContext {
 
 const root = createRootRouteWithContext<RouterContext>()({
   validateSearch: navigationSchema,
-  loaderDeps: ({ search }) => ({ deliveryId: search.deliveryId }),
   beforeLoad: ({ context }) => {
     if (
       context.initial?.result.isError &&
@@ -34,16 +33,8 @@ const root = createRootRouteWithContext<RouterContext>()({
     )
       throw new Error(resultText(context.initial.result) || "Forkable could not load this view.");
   },
-  loader: async ({ context, deps }) => {
-    const initialLoad =
-      context.queryClient.getQueryData(context.queries.deliveries().queryKey) === undefined;
-    const deliveries = await context.queryClient.ensureQueryData(context.queries.deliveries());
-    const selected =
-      deps.deliveryId == null
-        ? deliveries[0]
-        : deliveries.find((d) => d.deliveryId === deps.deliveryId);
-    if (initialLoad && selected)
-      await context.queryClient.ensureQueryData(context.queries.menus(selected));
+  loader: async ({ context }) => {
+    await context.queryClient.ensureQueryData(context.queries.deliveries());
   },
   component: MealBrowserPage,
   errorComponent: MealLoadError,
@@ -84,13 +75,12 @@ const routeTree = root.addChildren([browse, meal]);
 
 export function createMealRouter(context: RouterContext) {
   const input = context.initial?.input;
-  const { launch, seed } = context.queries;
+  const { launch } = context.queries;
   const search = navigationSchema.parse({
     ...input,
-    deliveryId: input?.deliveryId ?? seed.status?.deliveryId,
     view: launch.view,
     filters: launch.filters,
-    serverSearch: seed.searchItems !== undefined,
+    serverSearch: !!input?.query?.trim(),
   });
   const pathname =
     input?.deliveryId != null && input.menuId != null && input.itemId != null

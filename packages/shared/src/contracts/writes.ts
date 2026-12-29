@@ -4,6 +4,7 @@ const warningSchema = z.object({ code: z.string().optional(), message: z.string(
 
 const previewSchema = z.object({
   mode: z.literal("preview"),
+  totalCents: z.number().int().nonnegative().nullable().optional(),
   summary: z.string(),
   confirmToken: z.string().min(1),
   expiresAt: z.string(),

@@ -1,3 +1,4 @@
+import { reauthSchema } from "@forkable-mcp/shared/contracts/errors.ts";
 import { modifierMinimum } from "@forkable-mcp/shared/meal-options.ts";
 import type { CallToolResult } from "@modelcontextprotocol/client";
 import type { SetMealInput, BrowserToolInputs } from "@forkable-mcp/shared/contracts/inputs.ts";
@@ -49,7 +50,7 @@ export function selectionArgs(
   instructions?: string,
 ): SetMealInput {
   const target = delivery.meals.find((m) => String(m.pieceId) === source);
-  if (delivery.meals.length && !target) throw new Error("Choose the meal to replace.");
+  if ((delivery.meals.length || source) && !target) throw new Error("Choose the meal to replace.");
   for (const mod of detail.modifiers) {
     const count = choices[mod.id]?.length ?? 0;
     const min = modifierMinimum(mod);
@@ -62,8 +63,9 @@ export function selectionArgs(
     deliveryId: delivery.deliveryId,
     menuId: detail.menuId,
     itemId: detail.itemId,
-    mode: "set",
-    ...(target ? { sourcePieceId: target.pieceId } : {}),
+    ...(target
+      ? { mode: "set" as const, sourcePieceId: target.pieceId }
+      : { mode: "add" as const }),
     modifiers: detail.modifiers.map((mod) => ({
       modifier: mod.id,
       options: choices[mod.id] ?? [],
@@ -83,18 +85,24 @@ export class Confirmation {
   clear() {
     this.pending = undefined;
   }
-  async preview(call: CallTool, change: MealWrite): Promise<ToolResult> {
+  async preview(call: CallTool, change: MealWrite) {
     this.clear();
     const request = structuredClone(change);
     const result = await call(request.tool, request.args);
+    // Planning failures and auth errors occur before a token is issued.
+    if (
+      result.isError &&
+      (!result.structuredContent || reauthSchema.safeParse(result.structuredContent).success)
+    )
+      throw new Error(resultText(result) || "Unable to prepare this change.");
     const value = writeResult(result);
-    if (!result.isError && value?.mode === "preview" && value.confirmToken && value.expiresAt)
+    if (!result.isError && value?.mode === "preview" && !value.confirmationError)
       this.pending = {
         change: request,
         token: value.confirmToken,
         expiresAt: Date.parse(value.expiresAt),
       };
-    return result;
+    return value;
   }
   async confirm(call: CallTool): Promise<ToolResult> {
     const pending = this.pending;

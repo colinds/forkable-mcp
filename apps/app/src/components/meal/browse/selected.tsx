@@ -13,7 +13,6 @@ export function SelectedMeals({
   busy,
   status,
   choose,
-  prefetchMeal,
   onBrowseMeals,
 }: {
   delivery: Delivery;
@@ -21,7 +20,6 @@ export function SelectedMeals({
   busy: boolean;
   status?: DeliveryStatus;
   choose: (menuId: number, itemId: number, sourcePieceId?: string | number) => void;
-  prefetchMeal: (menuId: number, itemId: number) => Promise<void>;
   onBrowseMeals?: (pieceId?: string | number) => void;
 }) {
   return (
@@ -68,9 +66,6 @@ export function SelectedMeals({
                   disabled={busy}
                   onChoose={
                     item && menu ? () => choose(menu.menuId, item.itemId, meal.pieceId) : undefined
-                  }
-                  onPrefetch={
-                    item && menu ? () => prefetchMeal(menu.menuId, item.itemId) : undefined
                   }
                 />
               </div>

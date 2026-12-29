@@ -653,6 +653,83 @@ describe("read tool responses", () => {
     });
   });
 
+  test("menu reads omit member data and only fetch options for requested available menus", async () => {
+    const requests: unknown[] = [];
+    ForkableClient.prototype.gql = (async (doc: string) => {
+      if (/pieces|userReceipt|userRating/.test(doc)) throw new Error("Unexpected private fields");
+      return {
+        myDeliveries: [{ ...delivery, availableMenuIds: [MENU_ID, 99] }],
+        me: { id: USER_ID },
+      };
+    }) as typeof ForkableClient.prototype.gql;
+    const query = ForkableClient.prototype.query;
+    ForkableClient.prototype.query = async function (this: ForkableClient, root, args, selection) {
+      if (root !== "menus") return query.call(this, root, args, selection);
+      requests.push({ args, fetchesOptions: selection?.includes("options") });
+      // Simulate the API returning just the selected modifier fields.
+      const result = structuredClone(menu);
+      if (!selection?.includes("options")) {
+        for (const item of result.sections[0]!.items)
+          item.modifiers = item.modifiers?.map(({ id }) => ({ id, options: [] }));
+      }
+      return [result];
+    } as typeof ForkableClient.prototype.query;
+
+    const get = handlers.get("get_menus")!;
+    const launch = { deliveryId: DELIVERY_ID };
+    const list = await get(launch);
+    expect(structured(list).menus).toMatchObject([{ items: [{ hasModifiers: true }] }]);
+    const exact = await get({ ...launch, itemId: ITEM_ID, menuId: MENU_ID });
+    const unqualified = await get({ ...launch, itemId: ITEM_ID });
+    expect(structured(exact).item).toMatchObject({ modifiers: [{ options: [{ id: 31 }] }] });
+    expect(structured(unqualified).item).toEqual(structured(exact).item);
+    const unavailable = await get({ ...launch, itemId: ITEM_ID, menuId: 88 });
+    expect(unavailable.isError).toBe(true);
+    expect(requests).toEqual([
+      { args: { ids: [MENU_ID, 99], clubId: 7 }, fetchesOptions: false },
+      { args: { ids: [MENU_ID], clubId: 7 }, fetchesOptions: true },
+      { args: { ids: [MENU_ID, 99], clubId: 7 }, fetchesOptions: true },
+    ]);
+  });
+
+  test("empty scores need no menu lookup", async () => {
+    const calls: string[] = [];
+    ForkableClient.prototype.query = (async (root: string) => {
+      calls.push(root);
+      if (root === "mealGenerationScores") return [];
+      throw new Error("No menus");
+    }) as typeof ForkableClient.prototype.query;
+    const result = await handlers.get("recommend_meals")!({ deliveryId: DELIVERY_ID });
+    expect(structured(result).recommendations).toEqual([]);
+    expect(calls).toEqual(["mealGenerationScores"]);
+  });
+
+  test("search and ranked results resolve duplicate item IDs in their own menus", async () => {
+    ForkableClient.prototype.gql = (async () => ({
+      myDeliveries: [{ ...delivery, availableMenuIds: [MENU_ID, 99] }],
+      me: { id: USER_ID },
+    })) as typeof ForkableClient.prototype.gql;
+    const other = structuredClone(menu);
+    other.id = 99;
+    Object.assign(other.sections[0]!.items[0]!, { menuId: 99, name: "Other" });
+    ForkableClient.prototype.query = (async (root: string) => {
+      if (root === "menus") return [menu, other];
+      if (root === "searchMenuItems")
+        return {
+          nodes: [
+            { id: ITEM_ID, menuId: 99 },
+            { id: ITEM_ID, menuId: MENU_ID },
+          ],
+        };
+      if (root === "mealGenerationScores") return [{ itemId: ITEM_ID, menuId: 99, score: 1 }];
+      throw new Error(root);
+    }) as typeof ForkableClient.prototype.query;
+    const search = await handlers.get("search_items")!({ deliveryId: DELIVERY_ID, query: "bowl" });
+    expect(structured(search).items).toMatchObject([{ name: "Other" }, { name: "Test Bowl" }]);
+    const recommended = await handlers.get("recommend_meals")!({ deliveryId: DELIVERY_ID });
+    expect(structured(recommended).recommendations).toMatchObject([{ name: "Other", rank: 1 }]);
+  });
+
   test("menu reads include photos and exact IDs and choices", async () => {
     const list = await handlers.get("get_menus")!({ deliveryId: DELIVERY_ID });
     const compactMenu = (structured(list).menus as Record<string, unknown>[])[0]!;

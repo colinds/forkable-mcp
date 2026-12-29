@@ -8,12 +8,7 @@ export function MealLoadError({ error }: ErrorComponentProps) {
   const router = useRouter();
   const retry = useMutation({
     mutationFn: async () => {
-      await queryClient.invalidateQueries({ refetchType: "none" });
-      await queryClient.fetchQuery(queries.deliveries());
-      await queryClient.refetchQueries(
-        { predicate: (query) => query.state.status === "error" },
-        { throwOnError: true },
-      );
+      await queryClient.fetchQuery({ ...queries.deliveries(), staleTime: 0 });
       await router.invalidate();
     },
   });
