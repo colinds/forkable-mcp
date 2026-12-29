@@ -49,6 +49,7 @@ function renderView() {
     <StrictMode>
       <MealApp
         key={revision}
+        app={app}
         host={{ callTool: call, createDraft: renderedDraftSupport ? writeDraft : undefined }}
         initial={initial}
         displayMode={app.getHostContext()?.displayMode}

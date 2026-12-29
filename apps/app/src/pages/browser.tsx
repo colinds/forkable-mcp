@@ -26,7 +26,7 @@ export function MealBrowserPage() {
   const { state, presentation, editing } = browser;
   const compact = presentation !== "browse";
   const inlineEditor = displayMode === "inline" && editing;
-  const [usePreferences, setUsePreferences] = useState(true);
+  const { usePreferences } = state;
   const view = useMemo(
     () =>
       menuView({
@@ -189,10 +189,7 @@ export function MealBrowserPage() {
                       onQueryChange={browser.setQuery}
                       busy={busy}
                       onChange={browser.setFilters}
-                      onClear={() => {
-                        setUsePreferences(false);
-                        browser.clearFilters();
-                      }}
+                      onClear={browser.clearFilters}
                     />
                     {!!state.savedPreferences?.length && (
                       <div className="saved-preferences">
@@ -201,7 +198,9 @@ export function MealBrowserPage() {
                             type="checkbox"
                             checked={usePreferences}
                             disabled={busy}
-                            onChange={(event) => setUsePreferences(event.currentTarget.checked)}
+                            onChange={(event) =>
+                              browser.setUsePreferences(event.currentTarget.checked)
+                            }
                           />
                           Use my preferences · {state.savedPreferences.join(" · ")}
                         </label>

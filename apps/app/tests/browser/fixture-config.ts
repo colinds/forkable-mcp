@@ -2,6 +2,7 @@ import { z } from "zod";
 import { browserInputSchema } from "@forkable-mcp/shared/contracts/browser.ts";
 
 const fixtureConfigSchema = z.object({
+  viewState: z.enum(["enabled", "readOnly", "reject"]).optional(),
   launch: browserInputSchema.strict().optional(),
   deliveryScenario: z
     .enum(["default", "dates", "date-statuses", "reordered", "empty", "historical", "no-meals"])

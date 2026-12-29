@@ -29,6 +29,9 @@ const bridge = new AppBridge(
   { name: "Fixture host", version: "0" },
   {
     serverTools: {},
+    ...(config.viewState
+      ? { viewState: { maxBytes: 4096, readOnly: config.viewState === "readOnly" } }
+      : {}),
     ...(config.drafts
       ? {
           message: { text: {} },
@@ -44,6 +47,9 @@ const bridge = new AppBridge(
   },
   {
     hostContext: {
+      ...(config.viewState
+        ? { viewState: JSON.parse(sessionStorage.getItem("browse") ?? "null") }
+        : {}),
       ...(config.context?.restore
         ? {
             "openai/modelContext": JSON.parse(
@@ -110,6 +116,14 @@ bridge.onupdatemodelcontext = async (context) => {
     sessionStorage.setItem("forkable-fixture-context", JSON.stringify(restored));
     bridge.setHostContext({ "openai/modelContext": restored });
   }
+  return {};
+};
+bridge.onsetviewstate = async ({ state }) => {
+  if (config.viewState === "reject") {
+    Object.assign(window, { saveRejected: true });
+    throw new Error("Storage unavailable");
+  }
+  sessionStorage.setItem("browse", JSON.stringify(state));
   return {};
 };
 bridge.oncalltool = respond;

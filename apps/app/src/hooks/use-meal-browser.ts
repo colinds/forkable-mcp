@@ -6,7 +6,7 @@ import { isPastDelivery } from "@/app/lib/initial-view.ts";
 import { useMealWrite } from "./use-meal-write.ts";
 import { useMealNavigation } from "./use-meal-navigation.ts";
 import { refreshMeals } from "@/app/lib/meal-refresh.ts";
-import { defaultFilters } from "@/app/lib/menu-filters.ts";
+import { useBrowseState } from "./use-browse-state.ts";
 import { useMealApp } from "@/app/lib/app-context.ts";
 import { MEAL_PATH } from "@/app/lib/navigation.ts";
 import { useOnReturn } from "./use-on-return.ts";
@@ -26,17 +26,18 @@ export function useMealBrowser() {
     queries,
     queryClient,
   } = useMealApp();
-  const navigation = useSearch({ from: "__root__" });
+  const route = useSearch({ from: "__root__" });
   const inMealRoute = useRouterState({ select: (state) => state.location.pathname !== "/" });
   const params = useParams({ from: MEAL_PATH, shouldThrow: false });
   const target = inMealRoute ? params : undefined;
   const { launch } = queries;
-  const view = navigation.view ?? launch.view;
+  const view = route.view ?? launch.view;
   const presentation = displayMode === "fullscreen" ? "browse" : view;
   const showMenus = presentation !== "delivery";
 
   const deliveriesQuery = useSuspenseQuery(queries.deliveries());
   const deliveries = deliveriesQuery.data;
+  const { state: navigation, update } = useBrowseState(deliveries);
   const wanted = target?.deliveryId ?? navigation.deliveryId;
   const delivery =
     wanted == null ? deliveries[0] : deliveries.find((item) => item.deliveryId === wanted);
@@ -59,10 +60,11 @@ export function useMealBrowser() {
   const detailQuery = useQuery(
     target && upcoming ? queries.detail(target) : { queryKey: ["meal"], queryFn: skipToken },
   );
-  const serverSearch = showMenus && !!navigation.serverSearch && !!upcoming;
+  const serverSearch =
+    showMenus && navigation.serverSearch && !!navigation.query.trim() && !!upcoming;
   const searchQuery = useQuery(
     serverSearch
-      ? queries.search(upcoming.deliveryId, navigation.query ?? "")
+      ? queries.search(upcoming.deliveryId, navigation.query)
       : { queryKey: ["search"], queryFn: skipToken },
   );
   const menus = menusQuery.data?.menus ?? noMenus;
@@ -82,7 +84,7 @@ export function useMealBrowser() {
       description: listedItem.description ?? null,
     };
 
-  const { returnToBrowser, ...actions } = useMealNavigation(delivery, clearFeedback);
+  const { returnToBrowser, ...actions } = useMealNavigation(delivery, clearFeedback, update);
   async function refreshBrowser(reason: "write" | "manual") {
     const selected = await refreshMeals(queryClient, queries, delivery?.deliveryId, reason);
     returnToBrowser(selected);
@@ -169,7 +171,7 @@ export function useMealBrowser() {
       mealsLoading:
         menusQuery.isLoading ||
         (serverSearch && searchQuery.isLoading) ||
-        ((navigation.filters ?? defaultFilters).recommendedOnly && recommendationsQuery.isLoading),
+        (navigation.filters.recommendedOnly && recommendationsQuery.isLoading),
       recommendations: recommendationsQuery.data ?? noRecommendations,
       detail,
       detailError: detailQuery.error,
@@ -179,8 +181,9 @@ export function useMealBrowser() {
       statusLoading: statusQuery.isLoading,
       recommendationsLoading: recommendationsQuery.isLoading,
       recommendationsUnavailable: recommendationsQuery.isError,
-      query: navigation.query ?? "",
-      filters: navigation.filters ?? defaultFilters,
+      query: navigation.query,
+      filters: navigation.filters,
+      usePreferences: navigation.usePreferences,
       // Don't offer local matches while Forkable is still ranking the launch query.
       searchMatches: serverSearch && searchQuery.isPending ? noMatches : searchQuery.data,
       busy,
