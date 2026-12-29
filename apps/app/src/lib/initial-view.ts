@@ -15,7 +15,7 @@ export function initialLaunch({ input = {} }: Partial<InitialView> = {}) {
   else if (input.query?.trim() || activeFilterCount(filters) || input.itemId != null)
     view = "meals";
   else if (input.deliveryId != null) view = "delivery";
-  return { view, filters, limit: input.limit };
+  return { view, limit: input.limit };
 }
 
 export const isPastDelivery = (date: string, today = todayLocal()) => date < today;

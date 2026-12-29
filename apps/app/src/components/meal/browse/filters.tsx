@@ -19,7 +19,7 @@ export function MealFilters({
   query: string;
   onQueryChange: (query: string, submitted?: boolean) => void;
   busy: boolean;
-  onChange: (filters: MenuFilters) => void;
+  onChange: (changes: Partial<MenuFilters>) => void;
   onClear: () => void;
 }) {
   const [expanded, setExpanded] = useState(false);
@@ -92,7 +92,6 @@ export function MealFilters({
                 value={value.restaurantId ?? ""}
                 onChange={(event) =>
                   onChange({
-                    ...value,
                     restaurantId: event.currentTarget.value
                       ? Number(event.currentTarget.value)
                       : undefined,
@@ -113,7 +112,7 @@ export function MealFilters({
                 id="diet-filter"
                 className="form-control"
                 value={value.diet}
-                onChange={(event) => onChange({ ...value, diet: event.currentTarget.value })}
+                onChange={(event) => onChange({ diet: event.currentTarget.value })}
               >
                 <option value="">All dietary labels</option>
                 {diets.map((diet) => (
@@ -133,7 +132,6 @@ export function MealFilters({
                 value={value.maxPrice ?? ""}
                 onChange={(event) =>
                   onChange({
-                    ...value,
                     maxPrice: Number.isFinite(event.currentTarget.valueAsNumber)
                       ? Math.max(0, event.currentTarget.valueAsNumber)
                       : undefined,
@@ -150,7 +148,7 @@ export function MealFilters({
                 onChange={(event) => {
                   const sort = event.currentTarget.value;
                   if (sort === "recommended" || sort === "price-low" || sort === "price-high")
-                    onChange({ ...value, sort });
+                    onChange({ sort });
                 }}
               >
                 <option value="recommended">Recommended first</option>
@@ -162,9 +160,7 @@ export function MealFilters({
               <input
                 type="checkbox"
                 checked={value.recommendedOnly}
-                onChange={(event) =>
-                  onChange({ ...value, recommendedOnly: event.currentTarget.checked })
-                }
+                onChange={(event) => onChange({ recommendedOnly: event.currentTarget.checked })}
               />
               Recommended only
             </label>

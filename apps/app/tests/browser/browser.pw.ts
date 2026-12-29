@@ -2609,9 +2609,7 @@ test("typing filters locally and submitting uses Forkable search", async ({ page
   await expect(results.getByRole("button", { name: /Spicy tofu/ })).toHaveCount(0);
 });
 
-test("saved preferences start active, intersect with search and can be cleared without changing the account", async ({
-  page,
-}) => {
+test("clearing search and filters leaves saved dietary preferences enabled", async ({ page }) => {
   await page.goto(fixtureUrl({ personalized: true, context: {} }));
   const ui = page.frameLocator("iframe");
   const prefs = ui.getByRole("checkbox", { name: /Use my preferences.*Vegetarian.*Soy allergy/ });
@@ -2628,7 +2626,8 @@ test("saved preferences start active, intersect with search and can be cleared w
   await expect(cards).toHaveAccessibleName(/Spicy tofu/);
   await ui.getByRole("button", { name: /^Filters/ }).click();
   await ui.getByRole("button", { name: "Clear search and filters" }).click();
-  await expect(cards).toHaveCount(2);
+  await expect(prefs).toBeChecked();
+  await expect(cards).toHaveCount(1);
   const host = await page.evaluate(() => {
     const h = window as unknown as { contextUpdates: unknown[]; calls: { name: string }[] };
     return { context: JSON.stringify(h.contextUpdates), tools: h.calls.map((c) => c.name) };
@@ -2723,113 +2722,158 @@ for (const late of ["open", "closed"] as const)
     await expect(editor).toBeVisible();
   });
 
-test("reopening restores the selected date, local search and filters without restoring an order", async ({
+test("only sort, price and recommended-only survive a day change and reopening", async ({
   page,
 }) => {
   await page.goto(
     fixtureUrl({ viewState: "enabled", deliveryScenario: "dates", personalized: true }),
   );
   const ui = page.frameLocator("iframe");
-  const day = ui.getByRole("button", { name: "Tue, Oct 6, Lunch, Office" });
-  await day.click();
-  await ui.getByLabel(/Use my preferences/).uncheck();
-  await ui.getByRole("searchbox").fill("bowl");
-  await ui.getByRole("button", { name: /^Filters/ }).click();
-  await ui.getByLabel("Maximum price ($)").fill("16");
-  await ui.getByLabel("Sort by").selectOption("price-high");
-  await ui.getByRole("button", { name: /View Spicy tofu/ }).click();
-  await ui.getByLabel("Meal to replace").selectOption("b");
-  await ui.getByLabel("Notes", { exact: false }).fill("Private notes");
-  const saved = () => page.evaluate(() => JSON.parse(sessionStorage.getItem("browse") ?? "null"));
-  await expect
-    .poll(saved)
-    .toMatchObject({ deliveryId: 2, query: "bowl", filters: { sort: "price-high", maxPrice: 16 } });
-  expect(JSON.stringify(await saved())).not.toContain("Private notes");
-  await page.reload();
-  await expect(day).toHaveAttribute("aria-pressed", "true");
-  await expect(ui.getByRole("searchbox")).toHaveValue("bowl");
-  await expect(ui.getByLabel(/Use my preferences/)).not.toBeChecked();
-  await expect(ui.getByRole("region", { name: "Available meals" }).getByRole("button")).toHaveCount(
-    1,
-  );
-  await ui.getByRole("button", { name: /^Filters/ }).click();
-  await expect(ui.getByLabel("Sort by")).toHaveValue("price-high");
-  await ui.getByLabel("Maximum price ($)").fill("");
-  await expect(ui.getByRole("region", { name: "Available meals" }).getByRole("button")).toHaveCount(
-    2,
-  );
-  await ui.getByRole("button", { name: /View Spicy tofu/ }).click();
-  await expect(ui.getByLabel("Meal to replace")).toHaveValue("");
-  await expect(ui.getByLabel("Notes", { exact: false })).toHaveValue("");
-});
-
-test("submitted searches keep Forkable's results and read-only hosts leave the saved view alone", async ({
-  page,
-}) => {
-  await page.goto(fixtureUrl({ viewState: "enabled" }));
-  const ui = page.frameLocator("iframe");
   const search = ui.getByRole("searchbox");
+  const preferences = ui.getByLabel(/Use my preferences/);
+  const toggle = ui.getByRole("button", { name: /^Filters/ });
+  const price = ui.getByLabel("Maximum price ($)");
+  const sort = ui.getByLabel("Sort by");
+  const recommended = ui.getByLabel("Recommended only");
+  const restaurant = ui.getByLabel("Restaurant", { exact: true });
+  const diet = ui.getByLabel("Dietary label");
+  const cards = ui.getByRole("region", { name: "Available meals" }).getByRole("button");
+  const saved = () => page.evaluate(() => JSON.parse(sessionStorage.getItem("browse") ?? "null"));
+
+  await preferences.uncheck();
+  await toggle.click();
+  await price.fill("16");
+  await sort.selectOption("price-high");
+  await recommended.check();
+  await restaurant.selectOption("10");
+  await diet.selectOption("Vegetarian");
+  await search.fill("mango");
+  await ui.getByRole("button", { name: "Tue, Oct 6, Lunch, Office" }).click();
+  await expect(search).toHaveValue("");
+  await expect(restaurant).toHaveValue("");
+  await expect(diet).toHaveValue("");
+  await expect(price).toHaveValue("16");
+  await expect(recommended).toBeChecked();
+  await expect(sort).toHaveValue("price-high");
+
+  await restaurant.selectOption("10");
+  await diet.selectOption("Vegetarian");
   await search.fill("tofu");
   await search.press("Enter");
-  await page.waitForFunction(
-    () => JSON.parse(sessionStorage.getItem("browse") ?? "null")?.serverSearch,
-  );
-  await page.goto(fixtureUrl({ viewState: "readOnly" }));
-  await expect(ui.getByRole("button", { name: /View Another bowl/ })).toBeVisible();
-  await search.fill("mango");
-  await expect(ui.getByRole("button", { name: /View Spicy tofu/ })).toBeVisible();
-  await page.waitForTimeout(650);
+  await expect(cards).toHaveCount(0);
+  await expect
+    .poll(saved)
+    .toEqual({ version: 2, sort: "price-high", maxPrice: 16, recommendedOnly: true });
   await page.reload();
-  await expect(search).toHaveValue("tofu");
-});
-
-test("a removed delivery drops its old filters and an unsupported host stays local", async ({
-  page,
-}) => {
-  await page.goto(fixtureUrl({ viewState: "enabled", deliveryScenario: "dates" }));
-  const ui = page.frameLocator("iframe");
-  await ui.getByRole("button", { name: "Tue, Oct 6, Lunch, Office" }).click();
-  await ui.getByRole("searchbox").fill("mango");
-  await page.waitForFunction(
-    () => JSON.parse(sessionStorage.getItem("browse") ?? "null")?.query === "mango",
-  );
-  await page.goto(fixtureUrl({ viewState: "enabled" }));
-  await expect(ui.getByRole("searchbox")).toHaveValue("");
-  await expect(ui.getByRole("button", { name: /View Another bowl/ })).toBeVisible();
-  await page.goto(fixtureUrl({ deliveryScenario: "dates" }));
-  await expect(ui.getByRole("searchbox")).toHaveValue("");
-  await ui.getByRole("searchbox").fill("tofu");
-  await expect(ui.getByRole("button", { name: /View Another bowl/ })).toHaveCount(0);
-  await page.waitForTimeout(650);
-  await page.reload();
-  await expect(ui.getByRole("searchbox")).toHaveValue("");
-  expect(await page.evaluate(() => JSON.parse(sessionStorage.getItem("browse")!).query)).toBe(
-    "mango",
-  );
-});
-
-test("invalid host state and rejected saves leave the browser usable", async ({ page }) => {
-  await page.addInitScript(() =>
-    sessionStorage.setItem("browse", JSON.stringify({ version: 0, query: "obsolete" })),
-  );
-  await page.goto(
-    fixtureUrl({
-      viewState: "reject",
-      launch: { view: "browse", deliveryId: 2 },
-      deliveryScenario: "dates",
-    }),
-  );
-  const ui = page.frameLocator("iframe");
-  await expect(ui.getByRole("button", { name: "Tue, Oct 6, Lunch, Office" })).toHaveAttribute(
+  await expect(ui.getByRole("button", { name: /Mon, Oct 5/ })).toHaveAttribute(
     "aria-pressed",
     "true",
   );
-  const search = ui.getByRole("searchbox");
+  await expect(preferences).toBeChecked();
   await expect(search).toHaveValue("");
-  await search.fill("mango");
-  await page.waitForFunction(() => (window as unknown as { saveRejected?: boolean }).saveRejected);
-  const results = ui.getByRole("region", { name: "Available meals" });
-  await expect(results.getByRole("button")).toHaveAccessibleName(/Spicy tofu/);
-  await search.fill("Another");
-  await expect(results.getByRole("button")).toHaveAccessibleName(/Another bowl/);
+  await toggle.click();
+  await expect(restaurant).toHaveValue("");
+  await expect(diet).toHaveValue("");
+  await expect(price).toHaveValue("16");
+  await expect(recommended).toBeChecked();
+  await expect(sort).toHaveValue("price-high");
+  await preferences.uncheck();
+  await expect(cards).toHaveCount(1);
+  await recommended.uncheck();
+  await expect(cards).toHaveCount(1);
+  await price.fill("");
+  await expect(cards).toHaveCount(2);
+  await ui.getByRole("button", { name: "Clear search and filters" }).click();
+  await expect.poll(saved).toEqual({ version: 2, sort: "recommended", recommendedOnly: false });
+  await page.reload();
+  await toggle.click();
+  await expect(price).toHaveValue("");
+  await expect(recommended).not.toBeChecked();
+  await expect(sort).toHaveValue("recommended");
+  await expect(preferences).toBeChecked();
+});
+
+test("an old saved day and search cannot override a new launch", async ({ page }) => {
+  await page.addInitScript(() =>
+    sessionStorage.setItem(
+      "browse",
+      JSON.stringify({
+        version: 1,
+        deliveryId: 2,
+        query: "mango",
+        serverSearch: false,
+        filters: { restaurantId: 10, maxPrice: 1 },
+        usePreferences: false,
+      }),
+    ),
+  );
+  await page.goto(
+    fixtureUrl({
+      viewState: "enabled",
+      deliveryScenario: "dates",
+      launch: { deliveryId: 1, query: "tofu" },
+    }),
+  );
+  const ui = page.frameLocator("iframe");
+  await expect(ui.locator(".browser-toolbar time")).toHaveAttribute("datetime", "2026-10-05");
+  await expect(ui.getByRole("searchbox")).toHaveValue("tofu");
+  await expect(ui.getByRole("button", { name: /View Another bowl/ })).toBeVisible();
+});
+
+for (const viewState of ["readOnly", "reject", undefined] as const)
+  test(`filter edits remain local when saving is unavailable (${viewState ?? "unsupported"})`, async ({
+    page,
+  }) => {
+    await page.goto(fixtureUrl({ viewState: "enabled" }));
+    const ui = page.frameLocator("iframe");
+    const toggle = ui.getByRole("button", { name: /^Filters/ });
+    const price = ui.getByLabel("Maximum price ($)");
+    await toggle.click();
+    await price.fill("16");
+    await page.waitForFunction(
+      () => JSON.parse(sessionStorage.getItem("browse") ?? "null")?.maxPrice === 16,
+    );
+    await page.goto(fixtureUrl({ viewState }));
+    await toggle.click();
+    await expect(price).toHaveValue(viewState ? "16" : "");
+    await price.fill("0");
+    await expect(ui.getByText(/No meals match these filters/)).toBeVisible();
+    if (viewState === "reject")
+      await page.waitForFunction(
+        () => (window as unknown as { saveRejected?: boolean }).saveRejected,
+      );
+    else await page.waitForTimeout(650);
+    await page.reload();
+    await toggle.click();
+    await expect(price).toHaveValue(viewState ? "16" : "");
+  });
+
+test("explicit launch filters win without changing the user's saved defaults", async ({ page }) => {
+  await page.goto(fixtureUrl({ viewState: "enabled" }));
+  const ui = page.frameLocator("iframe");
+  const toggle = ui.getByRole("button", { name: /^Filters/ });
+  const price = ui.getByLabel("Maximum price ($)");
+  await toggle.click();
+  await price.fill("0");
+  await page.waitForFunction(
+    () => JSON.parse(sessionStorage.getItem("browse") ?? "null")?.maxPrice === 0,
+  );
+  await page.goto(fixtureUrl({ viewState: "enabled", launch: { filters: { maxPrice: 25 } } }));
+  await expect(ui.getByRole("region", { name: "Available meals" }).getByRole("button")).toHaveCount(
+    2,
+  );
+  await toggle.click();
+  await expect(price).toHaveValue("25");
+  await ui.getByLabel("Sort by").selectOption("price-low");
+  await page.waitForFunction(
+    () => JSON.parse(sessionStorage.getItem("browse")!).sort === "price-low",
+  );
+  await ui.getByRole("button", { name: "Browse all meals" }).click();
+  await expect(ui.getByRole("group", { name: "Delivery dates" })).toBeVisible();
+  await page.waitForTimeout(650);
+  await page.goto(fixtureUrl({ viewState: "enabled" }));
+  await toggle.click();
+  await expect(price).toHaveValue("0");
+  await expect(ui.getByLabel("Sort by")).toHaveValue("price-low");
+  await expect(ui.getByText(/No meals match these filters/)).toBeVisible();
 });

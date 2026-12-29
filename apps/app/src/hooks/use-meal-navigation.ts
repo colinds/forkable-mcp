@@ -3,21 +3,14 @@ import type { Delivery } from "@forkable-mcp/shared/contracts/meals.ts";
 import type { BrowserView } from "@forkable-mcp/shared/contracts/browser.ts";
 import { useMealApp } from "@/app/lib/app-context.ts";
 import { isPastDelivery } from "@/app/lib/initial-view.ts";
-import { defaultFilters, type MenuFilters } from "@/app/lib/menu-filters.ts";
 import { MEAL_PATH, type navigationSchema } from "@/app/lib/navigation.ts";
-import type { BrowseState } from "./use-browse-state.ts";
 import type { z } from "zod";
-
-const emptyFilters = {
-  query: "",
-  serverSearch: false,
-  filters: defaultFilters,
-};
 
 export function useMealNavigation(
   delivery: Delivery | undefined,
   clearFeedback: () => void,
-  update: (patch: Partial<BrowseState>) => void,
+  changeDay: (deliveryId?: number) => void,
+  resetFilters: () => void,
 ) {
   const router = useRouter();
   const { queryClient } = useMealApp();
@@ -30,8 +23,7 @@ export function useMealNavigation(
     });
   }
   function returnToBrowser(selected: Delivery | undefined) {
-    const deliveryId = selected?.deliveryId;
-    update(deliveryId === delivery?.deliveryId ? { deliveryId } : { ...emptyFilters, deliveryId });
+    changeDay(selected?.deliveryId);
     void browse({ sourcePieceId: undefined });
   }
   return {
@@ -55,20 +47,16 @@ export function useMealNavigation(
         }),
       });
     },
-    setFilters: (filters: MenuFilters) => update({ filters }),
-    setQuery: (query: string, serverSearch = false) => update({ query, serverSearch }),
-    setUsePreferences: (usePreferences: boolean) => update({ usePreferences }),
-    clearFilters: () => update({ ...emptyFilters, usePreferences: false }),
     setView: (view: BrowserView, sourcePieceId?: string | number) =>
       browse({ view, sourcePieceId }),
     browse: () => {
-      update(emptyFilters);
+      resetFilters();
       void browse({ sourcePieceId: undefined, view: "browse" }, false);
     },
     setDelivery: (deliveryId: number) => {
       if (queryClient.isMutating()) return;
       clearFeedback();
-      update({ ...emptyFilters, deliveryId });
+      changeDay(deliveryId);
       void browse({ sourcePieceId: undefined }, false);
     },
   };

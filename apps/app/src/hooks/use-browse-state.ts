@@ -1,42 +1,68 @@
-import { useMemo } from "react";
+import { useState } from "react";
 import { useViewState } from "@modelcontextprotocol/ext-apps/react";
 import { z } from "zod";
-import { browserInputSchema } from "@forkable-mcp/shared/contracts/browser.ts";
-import type { Delivery } from "@forkable-mcp/shared/contracts/meals.ts";
-import { menuFiltersSchema } from "@forkable-mcp/shared/contracts/menu-filters.ts";
+import {
+  menuFiltersSchema,
+  type MenuFilters,
+} from "@forkable-mcp/shared/contracts/menu-filters.ts";
 import { useMealApp } from "@/app/lib/app-context.ts";
+import { defaultFilters } from "@/app/lib/menu-filters.ts";
 
-// Only browsing controls belong to the host. Never persist a meal draft or write state.
-const browseSchema = z.object({
-  version: z.literal(1),
-  deliveryId: browserInputSchema.shape.deliveryId,
-  query: z.string(),
-  serverSearch: z.boolean(),
-  filters: menuFiltersSchema,
-  usePreferences: z.boolean(),
-});
-export type BrowseState = z.infer<typeof browseSchema>;
+// v1 included the selected delivery and search. Never restore them from the host.
+const savedFilters = menuFiltersSchema.pick({ sort: true, maxPrice: true, recommendedOnly: true });
+const viewStateSchema = savedFilters.extend({ version: z.literal(2) });
+const emptyPreferences = viewStateSchema.parse({ version: 2 });
+const emptySearch = { query: "", serverSearch: false };
 
-export function useBrowseState(deliveries: Delivery[]) {
-  const { app, initial, queries } = useMealApp();
+export function useBrowseState(firstDeliveryId?: number) {
+  const { app, initial } = useMealApp();
   const input = initial?.input;
-  const defaults: BrowseState = {
-    version: 1,
-    deliveryId: input?.deliveryId,
+  const host = app.getHostCapabilities()?.viewState ? app : null;
+  const [saved, save] = useViewState(host, emptyPreferences);
+  const [deliveryId, setDeliveryId] = useState(input?.deliveryId ?? firstDeliveryId);
+  const [search, setSearch] = useState({
     query: input?.query ?? "",
     serverSearch: !!input?.query?.trim(),
-    filters: queries.launch.filters,
-    usePreferences: true,
-  };
-  const [value, save] = useViewState(app.getHostCapabilities()?.viewState ? app : null, defaults);
-  const restored = useMemo(() => browseSchema.safeParse(value).data, [value]);
-  const state =
-    restored &&
-    (restored.deliveryId == null || deliveries.some((d) => d.deliveryId === restored.deliveryId))
-      ? restored
-      : defaults;
-  function update(patch: Partial<BrowseState>) {
-    save({ ...state, deliveryId: state.deliveryId ?? deliveries[0]?.deliveryId, ...patch });
+  });
+  const [usePreferences, setUsePreferences] = useState(true);
+  const [filters, setLocalFilters] = useState<MenuFilters>(() => {
+    if (input?.filters) return input.filters;
+    const restored = viewStateSchema.safeParse(saved).data;
+    return restored ? menuFiltersSchema.parse(restored) : defaultFilters;
+  });
+
+  function setFilters(changes: Partial<MenuFilters>) {
+    setLocalFilters((previous) => ({ ...previous, ...changes }));
+    if (host && Object.keys(changes).some((key) => Object.hasOwn(savedFilters.shape, key))) {
+      save((previous) => {
+        const preferences = viewStateSchema.safeParse(previous).data ?? emptyPreferences;
+        return viewStateSchema.parse({ ...preferences, ...changes });
+      });
+    }
   }
-  return { state, update };
+
+  function resetFilters() {
+    setSearch(emptySearch);
+    setLocalFilters(defaultFilters);
+  }
+
+  function changeDay(id?: number) {
+    setDeliveryId(id);
+    if (id === deliveryId) return;
+    setSearch(emptySearch);
+    setLocalFilters(host ? { ...defaultFilters, ...savedFilters.parse(filters) } : defaultFilters);
+  }
+
+  return {
+    state: { deliveryId, ...search, filters, usePreferences },
+    changeDay,
+    resetFilters,
+    setFilters,
+    setUsePreferences,
+    setQuery: (query: string, serverSearch = false) => setSearch({ query, serverSearch }),
+    clearFilters: () => {
+      resetFilters();
+      if (host) save(emptyPreferences);
+    },
+  };
 }

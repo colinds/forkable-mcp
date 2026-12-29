@@ -37,7 +37,12 @@ export function useMealBrowser() {
 
   const deliveriesQuery = useSuspenseQuery(queries.deliveries());
   const deliveries = deliveriesQuery.data;
-  const { state: navigation, update } = useBrowseState(deliveries);
+  const {
+    state: navigation,
+    changeDay,
+    resetFilters,
+    ...controls
+  } = useBrowseState(deliveries[0]?.deliveryId);
   const wanted = target?.deliveryId ?? navigation.deliveryId;
   const delivery =
     wanted == null ? deliveries[0] : deliveries.find((item) => item.deliveryId === wanted);
@@ -84,7 +89,12 @@ export function useMealBrowser() {
       description: listedItem.description ?? null,
     };
 
-  const { returnToBrowser, ...actions } = useMealNavigation(delivery, clearFeedback, update);
+  const { returnToBrowser, ...actions } = useMealNavigation(
+    delivery,
+    clearFeedback,
+    changeDay,
+    resetFilters,
+  );
   async function refreshBrowser(reason: "write" | "manual") {
     const selected = await refreshMeals(queryClient, queries, delivery?.deliveryId, reason);
     returnToBrowser(selected);
@@ -158,6 +168,7 @@ export function useMealBrowser() {
   }
   return {
     ...actions,
+    ...controls,
     review,
     launch,
     view,
