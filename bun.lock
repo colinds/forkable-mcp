@@ -37,7 +37,7 @@
     },
     "apps/mcp": {
       "name": "forkable-mcp",
-      "version": "0.8.0",
+      "version": "0.9.0",
       "bin": {
         "forkable-mcp": "dist/index.js",
       },
